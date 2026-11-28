@@ -118,3 +118,6 @@ mdext/test/*
 SECURITY.md
 ISSUES-RESOLUTIONS.md
 ISSUES-RESOLUTIONS.md
+
+# Local issue investigation files
+/issues/
