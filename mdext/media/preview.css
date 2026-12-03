@@ -493,3 +493,17 @@ body.mdext-pdf-export-mode {
 .mdext-pdf-export-mode .markdown-body img:not(.mdext-embedded-svg) { width: auto; max-height: 5in; break-inside: avoid; page-break-inside: avoid; }
 /* Leave room for a recovered card's legend, saved values and caption on Letter. */
 .mdext-pdf-export-mode .atlas-card .mdext-embedded-svg { max-height: 4in; object-fit: contain; }
+
+/* Fixed print palette: never inherit the editor theme or translucent surfaces. */
+.mdext-pdf-export-mode .mdext-callout {
+  color: #111827 !important;
+  background: #eff6ff !important;
+  border-left-color: #1d4ed8 !important;
+  color-scheme: light;
+}
+.mdext-pdf-export-mode .mdext-callout-tip { background: #f0fdf4 !important; border-left-color: #15803d !important; }
+.mdext-pdf-export-mode .mdext-callout-important { background: #f5f3ff !important; border-left-color: #6d28d9 !important; }
+.mdext-pdf-export-mode .mdext-callout-warning { background: #fffbeb !important; border-left-color: #b45309 !important; }
+.mdext-pdf-export-mode .mdext-callout-caution { background: #fef2f2 !important; border-left-color: #b91c1c !important; }
+.mdext-pdf-export-mode .mdext-callout :is(.mdext-callout-title, .mdext-callout-content, p, li, span, strong, em, blockquote) { color: #111827 !important; }
+.mdext-pdf-export-mode .mdext-callout a { color: #1d4ed8 !important; text-decoration: underline; }

@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { writeVersionedPdf } = require('./pdfOutput');
 const { saveField, documentRevision } = require('./formFields');
 const vscode = require('vscode');
 const { SEARCH_CLOSE_WORD_GAP, extractSearchTerms, extractNearTermGroups } = require('./searchQuery');
@@ -711,7 +712,7 @@ class PreviewCoordinator {
       return;
     }
     try {
-      await vscode.workspace.fs.writeFile(vscode.Uri.file(outputPath), bytes);
+      outputPath = await writeVersionedPdf(outputPath, bytes);
       surface.webview.postMessage({
         type: 'status',
         message: `PDF saved: ${path.basename(outputPath)}`,

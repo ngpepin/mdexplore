@@ -800,6 +800,40 @@ ${text}
   }
 });
 
+// src/pdfOutput.js
+var require_pdfOutput = __commonJS({
+  "src/pdfOutput.js"(exports2, module2) {
+    "use strict";
+    var fs = require("node:fs/promises");
+    var path = require("node:path");
+    async function writeVersionedPdf(outputPath, bytes) {
+      const parsed = path.parse(outputPath);
+      for (let version = 0; ; version++) {
+        const candidate = version ? path.join(parsed.dir, `${parsed.name} (${version})${parsed.ext}`) : outputPath;
+        let handle;
+        try {
+          handle = await fs.open(candidate, "wx");
+        } catch (error) {
+          if (error.code === "EEXIST") continue;
+          throw error;
+        }
+        try {
+          await handle.writeFile(bytes);
+          await handle.close();
+          return candidate;
+        } catch (error) {
+          await handle.close().catch(() => {
+          });
+          await fs.unlink(candidate).catch(() => {
+          });
+          throw error;
+        }
+      }
+    }
+    module2.exports = { writeVersionedPdf };
+  }
+});
+
 // src/formInsertion.js
 var require_formInsertion = __commonJS({
   "src/formInsertion.js"(exports2, module2) {
@@ -6980,7 +7014,7 @@ var require_dilMarkdown = __commonJS({
     var { escapeHtml } = require_utils();
     function normalizeDilMarkdown(markdown) {
       const source = String(markdown || "");
-      if (!/<(?:box|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b/.test(source)) return source;
+      if (!/<(?:box|col|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b/.test(source)) return source;
       const converted = source.replace(/<CodeBlock\b([^>]*)>([\s\S]*?)<\/CodeBlock>/g, (_match, attrs, content) => {
         const language = /\blanguage="([A-Za-z0-9_-]{1,32})"/.exec(attrs);
         const lang = language ? language[1] : "text";
@@ -7047,13 +7081,15 @@ var require_dilMarkdown = __commonJS({
           const url = urls[urls.length - 1] || "";
           return url ? `[${title.replace(/[\[\]]/g, "")}](${url})` : title;
         });
+        normalized = normalized.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/g, (_m, value) => escapeHtml(value));
         normalized = normalized.replace(/<(?:AsyncImage|icon)\b[^>]*?\/>/g, "");
         normalized = normalized.replace(/<divider\b[^>]*?\/>/g, "---");
         normalized = normalized.replace(/\\*<Cite\b[^>]*?\/>/g, "");
-        normalized = normalized.replace(/<\/?(?:box|row|grid|grid-item|text|caption)\b[^>]*>/gi, "");
-        const insideLayout = depth > 0 || /<(?:box|row|grid|grid-item)\b/.test(content);
-        depth = Math.max(0, depth + (content.match(/<(?:box|row|grid|grid-item)\b/g) || []).length - (content.match(/<\/(?:box|row|grid|grid-item)\s*>/g) || []).length);
+        normalized = normalized.replace(/<\/?(?:box|col|row|grid|grid-item|text|caption)\b[^>]*>/gi, "");
+        const insideLayout = depth > 0 || /<(?:box|col|row|grid|grid-item)\b/.test(content);
+        depth = Math.max(0, depth + (content.match(/<(?:box|col|row|grid|grid-item)\b/g) || []).length - (content.match(/<\/(?:box|col|row|grid|grid-item)\s*>/g) || []).length);
         if (insideLayout) normalized = normalized.trimStart();
+        if (insideLayout && /<(?:Entity|caption)\b/.test(content)) normalized += "  ";
         result.push(normalized + ending);
       }
       return result.join("");
@@ -69960,6 +69996,7 @@ var require_previewCoordinator = __commonJS({
   "src/previewCoordinator.js"(exports2, module2) {
     "use strict";
     var path = require("node:path");
+    var { writeVersionedPdf } = require_pdfOutput();
     var { saveField, documentRevision } = require_formFields();
     var vscode2 = require("vscode");
     var { SEARCH_CLOSE_WORD_GAP, extractSearchTerms, extractNearTermGroups } = require_searchQuery();
@@ -70574,7 +70611,7 @@ var require_previewCoordinator = __commonJS({
           return;
         }
         try {
-          await vscode2.workspace.fs.writeFile(vscode2.Uri.file(outputPath), bytes);
+          outputPath = await writeVersionedPdf(outputPath, bytes);
           surface.webview.postMessage({
             type: "status",
             message: `PDF saved: ${path.basename(outputPath)}`

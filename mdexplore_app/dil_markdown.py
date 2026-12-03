@@ -10,11 +10,11 @@ import html
 import json
 import re
 
-_STRUCTURE = re.compile(r"<(?:box|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b")
+_STRUCTURE = re.compile(r"<(?:box|col|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b")
 _CODE_BLOCK = re.compile(r'<CodeBlock\b([^>]*)>(.*?)</CodeBlock>', re.DOTALL)
-_TAGS = re.compile(r'</?(?:box|row|grid|grid-item|text|caption)\b[^>]*>', re.IGNORECASE)
-_COMPONENT_OPEN = re.compile(r'<(?:box|row|grid|grid-item)\b')
-_COMPONENT_CLOSE = re.compile(r'</(?:box|row|grid|grid-item)\s*>')
+_TAGS = re.compile(r'</?(?:box|col|row|grid|grid-item|text|caption)\b[^>]*>', re.IGNORECASE)
+_COMPONENT_OPEN = re.compile(r'<(?:box|col|row|grid|grid-item)\b')
+_COMPONENT_CLOSE = re.compile(r'</(?:box|col|row|grid|grid-item)\s*>')
 _FENCE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})(.*)$')
 _LOOP = re.compile(r'^\s*\{#each\s+(\[[^\n]*\])\s+as\s+(\w+)\s*,\s*i\s*\}\s*$')
 
@@ -104,6 +104,7 @@ def normalize_dil_markdown(markdown: str) -> str:
             return f'[{title.replace("[", "").replace("]", "")}]({url})'
 
         normalized = re.sub(r'<Link\b([^>]*?)/>', link, content)
+        normalized = re.sub(r'<Entity\b[^>]*\bvalue="([^"]*)"[^>]*/>', lambda m: html.escape(html.unescape(m[1])), normalized)
         normalized = re.sub(r'<(?:AsyncImage|icon)\b[^>]*?/>', '', normalized)
         normalized = re.sub(r'<divider\b[^>]*?/>', '---', normalized)
         normalized = re.sub(r'\\*<Cite\b[^>]*?/>', '', normalized)
@@ -114,6 +115,8 @@ def normalize_dil_markdown(markdown: str) -> str:
         # Leaving four spaces turns ordinary prose and links into code blocks.
         if inside_layout:
             normalized = normalized.lstrip(' \t')
+        if inside_layout and re.search(r'<(?:Entity|caption)\b', content):
+            normalized += '  '
         result.append(normalized + ending)
         i += 1
     return ''.join(result)

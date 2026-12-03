@@ -158,3 +158,9 @@ test('diagram cards use direct SVG dimensions instead of transform-only scaling'
   assert.match(previewSource, /svg\.style\.height = `\$\{Math\.max\(1, size\.height \* state\.zoom\)\}px`/);
   assert.doesNotMatch(previewSource, /canvas\.style\.transform = `scale/);
 });
+
+
+test('PDF callouts use an opaque light palette independent of the editor theme', () => {
+  assert.match(previewCss, /\.mdext-pdf-export-mode \.mdext-callout \{[\s\S]*?color: #111827 !important;[\s\S]*?background: #eff6ff !important;/);
+  assert.match(previewCss, /\.mdext-pdf-export-mode \.mdext-callout-warning \{ background: #fffbeb !important;/);
+});

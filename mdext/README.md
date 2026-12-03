@@ -26,7 +26,7 @@
 - **mdexplore-style callouts:** NOTE, TIP, IMPORTANT, WARNING, and CAUTION blocks.
 - **Images and links:** relative images are resolved through VS Code webview resource URIs; relative Markdown links can reopen in mdExt.
 - **Tall screenshots (0.1.21):** ordinary images keep their aspect ratio and full source resolution, with display height capped at 70% of the preview viewport (up to 720 pixels) and five inches in PDFs. Older exports with raster images mislabeled as `application/octet-stream` are recognized by their file signatures. User callouts preserve images and text in the same paragraph.
-- **PDF creation:** the preview header includes a `PDF` button that waits for fonts and images, switches the rendered preview to PDF-safe layout, snapshots the already-rendered DOM, then hands that HTML to PySide6 Qt WebEngine's native `printToPdf` path. The resulting `<filename>.pdf` is written beside the Markdown source without VS Code's print dialog and without html2canvas/jsPDF rasterization.
+- **PDF creation:** the preview header includes a `PDF` button that waits for fonts and images, switches the rendered preview to PDF-safe layout, snapshots the already-rendered DOM, then hands that HTML to PySide6 Qt WebEngine's native `printToPdf` path. The resulting `<filename>.pdf` is written beside the Markdown source; if it exists, mdExt writes `<filename> (1).pdf`, `(2).pdf`, and so on using exclusive file creation without VS Code's print dialog and without html2canvas/jsPDF rasterization.
 - **Source navigation:** double-click rendered content with source-line metadata to reveal the corresponding source line.
 
 ## Development
@@ -89,3 +89,5 @@ MIT. Bundled third-party components retain their own upstream licenses.
 Gray fields opt in through hidden `mdform` HTML comments. Click to edit text or toggle a designated checkbox; saves update the original and retain its first `.preedit.md` backup. Local files in trusted workspaces only; save/discard any unsaved source-editor changes first. See the [syntax, backup contract and acceptance test](MARKDOWN-FORMS.md). Reload VS Code after installing this version.
 
 Select ordinary preview text and right-click **Add text field** or **Add checkbox**. Within a table cell, matching **in new column** actions insert a column immediately to the right. Labels can be changed before adding; defaults are **Click to fill in** and **Done**. The selected text is preserved. Empty-field text is two points smaller.
+
+Version 0.1.23 uses opaque light callout backgrounds and dark text for PDF export, independent of the editor theme. Older exports containing unresolved map references or business asset URL lists need re-exporting with the updated userscript or the repaired Markdown supplied alongside the comparison PDFs.

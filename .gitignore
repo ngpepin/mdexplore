@@ -123,3 +123,5 @@ ISSUES-RESOLUTIONS.md
 
 # Local issue investigation files
 /issues/
+
+!mdext/test/pdfOutput.test.js

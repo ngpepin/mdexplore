@@ -6,7 +6,7 @@ const { escapeHtml } = require('./utils');
 
 function normalizeDilMarkdown(markdown) {
   const source = String(markdown || '');
-  if (!/<(?:box|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b/.test(source)) return source;
+  if (!/<(?:box|col|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b/.test(source)) return source;
 
   const converted = source.replace(/<CodeBlock\b([^>]*)>([\s\S]*?)<\/CodeBlock>/g, (_match, attrs, content) => {
     const language = /\blanguage="([A-Za-z0-9_-]{1,32})"/.exec(attrs);
@@ -75,14 +75,16 @@ function normalizeDilMarkdown(markdown) {
       const url = urls[urls.length - 1] || '';
       return url ? `[${title.replace(/[\[\]]/g, '')}](${url})` : title;
     });
+    normalized = normalized.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/g, (_m, value) => escapeHtml(value));
     normalized = normalized.replace(/<(?:AsyncImage|icon)\b[^>]*?\/>/g, '');
     normalized = normalized.replace(/<divider\b[^>]*?\/>/g, '---');
     normalized = normalized.replace(/\\*<Cite\b[^>]*?\/>/g, '');
-    normalized = normalized.replace(/<\/?(?:box|row|grid|grid-item|text|caption)\b[^>]*>/gi, '');
-    const insideLayout = depth > 0 || /<(?:box|row|grid|grid-item)\b/.test(content);
-    depth = Math.max(0, depth + (content.match(/<(?:box|row|grid|grid-item)\b/g) || []).length - (content.match(/<\/(?:box|row|grid|grid-item)\s*>/g) || []).length);
+    normalized = normalized.replace(/<\/?(?:box|col|row|grid|grid-item|text|caption)\b[^>]*>/gi, '');
+    const insideLayout = depth > 0 || /<(?:box|col|row|grid|grid-item)\b/.test(content);
+    depth = Math.max(0, depth + (content.match(/<(?:box|col|row|grid|grid-item)\b/g) || []).length - (content.match(/<\/(?:box|col|row|grid|grid-item)\s*>/g) || []).length);
     // DIL layout indentation must not become an indented Markdown code block.
     if (insideLayout) normalized = normalized.trimStart();
+    if (insideLayout && /<(?:Entity|caption)\b/.test(content)) normalized += '  ';
     result.push(normalized + ending);
   }
   return result.join('');

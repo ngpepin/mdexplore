@@ -17,6 +17,15 @@ REPORT = (
 
 
 class DilMarkdownTests(unittest.TestCase):
+    def test_business_column_preserves_labels_links_and_dividers(self):
+        source = '<row>\n<col>\n**<Entity ref="turn1business0" value="Clinic"/>**\n<text>[Practice website](https://example.com/)</text>\n</col>\n</row>\n<divider/>\n'
+        result = normalize_dil_markdown(source)
+        self.assertIn('**Clinic**', result)
+        self.assertIn('[Practice website](https://example.com/)', result)
+        self.assertNotIn('<col>', result)
+        self.assertIn('---', result)
+        self.assertEqual(result.count('\n'), source.count('\n'))
+
     def test_reported_document_preserves_prose_and_links(self) -> None:
         original = REPORT.read_text(encoding="utf-8")
         normalized = normalize_dil_markdown(original)
