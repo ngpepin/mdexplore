@@ -1,0 +1,15 @@
+.atlas-card { padding: 16px; margin: 1em 0; border: 1px solid #ddd; border-radius: 12px; background: #f5f5f5; color: #222; break-inside: avoid; }
+.atlas-card .mdexplore-svg-fence { margin: 0; padding: 0; border: 0; background: transparent; }
+.atlas-card .mdexplore-embedded-svg { display: block; width: 100%; max-height: none; background: transparent; }
+.atlas-caption, .atlas-static-state { font-size: .85em; color: #555; }
+.atlas-card hr { width: 100%; border: 0; border-top: 1px solid #ddd; }
+.atlas-card .atlas-row > .atlas-box { flex-shrink: 0; }
+.atlas-row { align-items: center; }
+.atlas-grid-item { min-width: 0; text-align: center; }
+/* Small diagrams in grid cells retain their authored intrinsic dimensions. */
+.atlas-grid .mdexplore-embedded-svg { width: auto !important; max-width: 100%; margin: 0 auto; }
+.atlas-slider { padding: 8px 2px 0; }
+.atlas-slider-track { height: 4px; background: #e3e5e8; position: relative; border-radius: 4px; }
+.atlas-slider-track > span { position: absolute; top: -6px; width: 16px; height: 16px; border-radius: 50%; border: 1px solid #ddd; background: white; transform: translateX(-50%); }
+.atlas-slider-marks { display: flex; justify-content: space-between; font-size: .72em; margin-top: 12px; }
+@media print { .atlas-card { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }

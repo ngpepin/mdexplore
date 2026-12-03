@@ -1,5 +1,6 @@
 .npm/**
 .cache/**
+.tmp/**
 node-compile-cache/**
 node_modules/**
 src/**

@@ -405,6 +405,10 @@
       width: auto;
       height: auto;
     }
+    main img:not(.plantuml):not(.mdexplore-embedded-svg) {
+      max-height: min(70vh, 720px);
+      object-fit: contain;
+    }
     main img[data-mdexplore-inline-image-pending="1"] {
       display: block;
       min-height: 46px;

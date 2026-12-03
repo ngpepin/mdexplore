@@ -10,7 +10,7 @@ import html
 import json
 import re
 
-_STRUCTURE = re.compile(r"<(?:box|row|grid|grid-item|CodeBlock|AsyncImage)\b")
+_STRUCTURE = re.compile(r"<(?:box|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b")
 _CODE_BLOCK = re.compile(r'<CodeBlock\b([^>]*)>(.*?)</CodeBlock>', re.DOTALL)
 _TAGS = re.compile(r'</?(?:box|row|grid|grid-item|text|caption)\b[^>]*>', re.IGNORECASE)
 _COMPONENT_OPEN = re.compile(r'<(?:box|row|grid|grid-item)\b')

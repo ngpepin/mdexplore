@@ -1,5 +1,6 @@
 'use strict';
 
+const { expand, normalizeSvgAttributes } = require('./atlas');
 const { compileDilSvg } = require('./dilSvg');
 
 const fs = require('node:fs');
@@ -28,7 +29,9 @@ function sanitizeEmbeddedSvg(source) {
   // Only a restricted, non-executable subset of exported DIL SVG is expanded.
   let compiled;
   try {
-    compiled = compileDilSvg(svg);
+    try { compiled = compileDilSvg(svg); }
+    catch { compiled = expand(svg); }
+    compiled = normalizeSvgAttributes(compiled);
   } catch (error) {
     return { svg: '', error: `Unsupported ChatGPT DIL SVG template: ${error.message}` };
   }
@@ -41,6 +44,23 @@ function sanitizeEmbeddedSvg(source) {
     return { svg: '', error: 'Embedded SVG must have an <svg> root element.' };
   }
 
+  compiled = compiled.replace(/^<svg\b([^>]*)>/i, (_tag, attributes) => {
+    const attr = name => new RegExp('(?:^|\\s)' + name + '\\s*=\\s*(["\'])(.*?)\\1').exec(attributes)?.[2];
+    let normalized = attributes;
+    if (!attr('xmlns')) normalized += ' xmlns="http://www.w3.org/2000/svg"';
+    if (!attr('font-family')) normalized += ' font-family="Arial, Helvetica, sans-serif"';
+    const viewBox = (attr('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    if (viewBox.length === 4 && viewBox.every(Number.isFinite) && viewBox[2] > 0 && viewBox[2] <= 100000 && viewBox[3] > 0 && viewBox[3] <= 100000) {
+      for (const [name, value] of [['width', viewBox[2]], ['height', viewBox[3]]]) {
+        if (!attr(name) || attr(name).endsWith('%')) {
+          normalized = normalized.replace(new RegExp('\\s+' + name + '\\s*=\\s*["\'][^"\']*["\']', 'g'), '');
+          normalized += ` ${name}="${value}"`;
+        }
+      }
+    }
+    return `<svg${normalized}>`;
+  });
+
   // Embedded SVG is ultimately loaded through an <img> data URI rather than
   // injected as live SVG. Keep a defensive cleanup pass as well so source
   // markup cannot carry executable SVG constructs into the generated image.
@@ -52,7 +72,7 @@ function sanitizeEmbeddedSvg(source) {
   // An SVG loaded through <img> does not inherit CSS currentColor from the
   // surrounding VS Code webview. Give standalone images a readable foreground
   // in both editor themes without changing their explicit drawing colors.
-  const themed = /\bcurrentColor\b/i.test(cleaned)
+  const themed = /\bcurrentColor\b/i.test(cleaned) && !/^<svg\b[^>]*\scolor\s*=/i.test(cleaned)
     ? cleaned.replace(/(<svg\b[^>]*>)/i, '$1<style>:root{color:#111827}@media (prefers-color-scheme:dark){:root{color:#f8fafc}}</style>')
     : cleaned;
   return { svg: themed, error: '' };

@@ -133,6 +133,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .markdown-body a { color: var(--vscode-textLink-foreground); text-decoration: none; }
 .markdown-body a:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .markdown-body img { display: block; max-width: 100%; height: auto; margin: 1rem auto; border-radius: 5px; }
+.markdown-body img:not(.mdext-embedded-svg) { max-height: min(70vh, 720px); object-fit: contain; }
 .markdown-body blockquote { margin: 1em 0; padding: 0.2em 1em; color: var(--mdext-muted); border-left: 0.25rem solid var(--mdext-border); }
 .markdown-body pre { overflow: auto; padding: 1rem; background: var(--mdext-code-bg); border: 1px solid var(--mdext-border); border-radius: 6px; }
 .markdown-body code { font-family: var(--vscode-editor-font-family, monospace); }
@@ -485,3 +486,10 @@ body.mdext-pdf-export-mode {
 }
 
 .preview-context-menu button[hidden] { display: none; }
+
+/* Give percentage-only embedded SVGs a nonzero printable containing block. */
+.mdext-pdf-export-mode .mdext-svg-fence { width: 100%; }
+.mdext-pdf-export-mode .mdext-embedded-svg { display: block; width: 100%; height: auto; }
+.mdext-pdf-export-mode .markdown-body img:not(.mdext-embedded-svg) { width: auto; max-height: 5in; break-inside: avoid; page-break-inside: avoid; }
+/* Leave room for a recovered card's legend, saved values and caption on Letter. */
+.mdext-pdf-export-mode .atlas-card .mdext-embedded-svg { max-height: 4in; object-fit: contain; }

@@ -38,6 +38,7 @@ node "Ubuntu Desktop Session" as Desktop {
     component "runtime.py" as RuntimeSupport
     component "search.py" as SearchSupport
     component "templates.py" as TemplateSupport
+    component "atlas.py\nbounded static card recovery" as AtlasSupport
     component "pdf.py" as PdfSupport
     component "icons.py" as IconSupport
     component "file_coordination.py\nstable locks + atomic sidecars" as CoordinationSupport
@@ -49,6 +50,7 @@ node "Ubuntu Desktop Session" as Desktop {
   component "ColorizedMarkdownModel\n(QFileSystemModel)" as Model
   component "MarkdownTreeItemDelegate\n(tree row painter)" as TreeDelegate
   component "MarkdownRenderer\n(cmarkgfm/markdown-it + HTML template)" as Renderer
+  Renderer --> AtlasSupport : recover supported exported cards before Markdown
   component "ViewTabBar\n(multi-view tabs)" as ViewTabs
   component "PreviewRenderWorker\n(QThreadPool: render)" as PreviewWorker
   component "TreeMarkerScanWorker\n(QThreadPool: sidecar scan)" as MarkerWorker

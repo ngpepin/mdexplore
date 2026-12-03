@@ -30,6 +30,20 @@ const fakeRenderers = {
   },
 };
 
+test('exported callouts retain same-paragraph images and recognize mislabeled raster data', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUg==';
+  const uri = `data:application/octet-stream;base64,${png}`;
+  const result = await renderMarkdown({
+    markdown: `> [!warning] User\n> <span class="cgpt-user-callout-marker"></span>\n> ![upload](${uri})\n> Question about the picture\n\n\`\`\`text\n![literal](${uri})\n\`\`\`\n\n![unknown](data:application/octet-stream;base64,PHNjcmlwdD4=)`,
+    documentPath: '/tmp/upload.md', resolveAsset: (_, value) => value, diagramRenderers: fakeRenderers,
+  });
+  assert.match(result.body, /mdext-callout-warning/);
+  assert.match(result.body, /<img src="data:image\/png;base64,/);
+  assert.match(result.body, /Question about the picture<\/p>/);
+  assert.ok(result.body.includes(`![literal](${uri})`));
+  assert.doesNotMatch(result.body, /<img[^>]*alt="unknown"/);
+});
+
 test('renders Markdown, callouts, source metadata, and diagram controls', async () => {
   const markdown = [
     '# Title',

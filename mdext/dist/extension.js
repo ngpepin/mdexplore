@@ -4,6 +4,394 @@ var __commonJS = (cb, mod) => function __require() {
   return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 };
 
+// src/utils.js
+var require_utils = __commonJS({
+  "src/utils.js"(exports2, module2) {
+    "use strict";
+    var crypto = require("node:crypto");
+    var path = require("node:path");
+    function escapeHtml(value) {
+      return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
+    }
+    function sha1(value) {
+      return crypto.createHash("sha1").update(String(value ?? ""), "utf8").digest("hex");
+    }
+    function nonce() {
+      return crypto.randomBytes(18).toString("base64url");
+    }
+    function isMarkdownPath(value) {
+      return /\.(?:md|markdown)$/i.test(String(value ?? "").split(/[?#]/, 1)[0]);
+    }
+    function isExternalHref(value) {
+      return /^(?:https?:|mailto:|tel:)/i.test(String(value ?? "").trim());
+    }
+    function isAnchorHref(value) {
+      return String(value ?? "").trim().startsWith("#");
+    }
+    function decodePathComponentSafely(value) {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+    function stripQueryAndFragment(value) {
+      return String(value ?? "").split("#", 1)[0].split("?", 1)[0];
+    }
+    function resolveRelativeFile(documentPath, href) {
+      const raw = decodePathComponentSafely(stripQueryAndFragment(String(href ?? "").trim()));
+      if (!raw || isExternalHref(raw) || isAnchorHref(raw) || raw.startsWith("data:")) {
+        return null;
+      }
+      if (raw.startsWith("file:")) {
+        try {
+          return new URL(raw).pathname;
+        } catch {
+          return null;
+        }
+      }
+      return path.resolve(path.dirname(documentPath), raw);
+    }
+    function textToBase64(value) {
+      return Buffer.from(String(value ?? ""), "utf8").toString("base64");
+    }
+    module2.exports = {
+      escapeHtml,
+      sha1,
+      nonce,
+      isMarkdownPath,
+      isExternalHref,
+      isAnchorHref,
+      resolveRelativeFile,
+      textToBase64
+    };
+  }
+});
+
+// src/atlas.js
+var require_atlas = __commonJS({
+  "src/atlas.js"(exports2, module2) {
+    "use strict";
+    var { escapeHtml } = require_utils();
+    var AtlasError = class extends Error {
+    };
+    var own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+    function bounded(value) {
+      if (typeof value === "number" && (!Number.isFinite(value) || Math.abs(value) > 1e9)) throw new AtlasError("Numeric limit");
+      if ((typeof value === "string" || Array.isArray(value)) && value.length > 2e4) throw new AtlasError("Value limit");
+      return value;
+    }
+    function braced(source, start) {
+      let depth = 1, quote = "", escaped = false;
+      for (let pos = start + 1; pos < source.length; pos++) {
+        const char = source[pos];
+        if (quote) {
+          if (escaped) escaped = false;
+          else if (char === "\\") escaped = true;
+          else if (char === quote) quote = "";
+        } else if ("'\"`".includes(char)) quote = char;
+        else if (char === "{") depth++;
+        else if (char === "}" && --depth === 0) return [source.slice(start + 1, pos), pos + 1];
+      }
+      throw new AtlasError("Unclosed expression");
+    }
+    var valueText = (value) => typeof value === "object" ? JSON.stringify(value) : String(value);
+    function expression(source, values = /* @__PURE__ */ Object.create(null), depth = 0) {
+      if (depth > 24 || source.length > 1e4) throw new AtlasError("Expression limit");
+      source = source.trim();
+      const repeat = /^Array\.from\(\{\s*length\s*:\s*(.+)\s*\}\)$/.exec(source);
+      if (repeat) {
+        const count = expression(repeat[1], values, depth + 1);
+        if (!Number.isInteger(count) || count < 0 || count > 256) throw new AtlasError("Repeat limit");
+        return Array(count).fill(null);
+      }
+      const array = /^Array\.from\(\{length:(\d+)\},\((\w+),(\w+)\)=>\s*(`.*`)\)\.join\(" "\)$/.exec(source);
+      if (array) {
+        const count = Number(array[1]);
+        if (count > 256) throw new AtlasError("Path limit");
+        return Array.from({ length: count }, (_, i) => expression(array[4], { ...values, [array[3]]: i }, depth + 1)).join(" ");
+      }
+      const fixed = /^\((.+)\)\.toFixed\(([0-6])\)$/.exec(source);
+      if (fixed) {
+        const value2 = expression(fixed[1], values, depth + 1);
+        if (typeof value2 !== "number") throw new AtlasError("Expected number");
+        return value2.toFixed(Number(fixed[2]));
+      }
+      if (source.startsWith("`") && source.endsWith("`")) {
+        const inner = source.slice(1, -1);
+        let result = "", pos2 = 0;
+        while (pos2 < inner.length) {
+          const start = inner.indexOf("${", pos2);
+          if (start < 0) return bounded(result + inner.slice(pos2));
+          const [part, end] = braced(inner, start + 1);
+          result += inner.slice(pos2, start) + valueText(expression(part, values, depth + 1));
+          pos2 = end;
+        }
+        return bounded(result);
+      }
+      const tokens = [];
+      const pattern = /\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|===|==|<=|>=|\|\||&&|[+*/%<>()\[\]{},.:?\-])/y;
+      let cursor = 0;
+      while (cursor < source.length) {
+        pattern.lastIndex = cursor;
+        const match = pattern.exec(source);
+        if (!match || tokens.length >= 512) throw new AtlasError("Unsupported expression");
+        tokens.push(match[1]);
+        cursor = pattern.lastIndex;
+      }
+      let pos = 0;
+      const take = (token) => {
+        if (tokens[pos] !== token) throw new AtlasError("Unexpected token");
+        pos++;
+      };
+      function string(token) {
+        if (token.startsWith('"')) return JSON.parse(token);
+        return token.slice(1, -1).replace(/\\(u[\da-fA-F]{4}|[\\'"nrtbf/])/g, (_, escape) => escape[0] === "u" ? String.fromCharCode(parseInt(escape.slice(1), 16)) : { n: "\n", r: "\r", t: "	", b: "\b", f: "\f" }[escape] ?? escape);
+      }
+      const precedence = { "||": 1, "&&": 2, "===": 3, "==": 3, "<": 3, "<=": 3, ">": 3, ">=": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5 };
+      function read(min = 0, level = 0) {
+        if (level > 32) throw new AtlasError("Expression depth limit");
+        const token = tokens[pos++];
+        let value2;
+        if (token === "(") {
+          value2 = read(0, level + 1);
+          take(")");
+        } else if (token === "-" || token === "+") {
+          value2 = read(6, level + 1);
+          if (typeof value2 !== "number") throw new AtlasError("Expected number");
+          value2 = token === "-" ? -value2 : value2;
+        } else if (token === "[") {
+          value2 = [];
+          while (tokens[pos] !== "]") {
+            if (value2.length >= 256) throw new AtlasError("List limit");
+            value2.push(read(0, level + 1));
+            if (tokens[pos] !== ",") break;
+            pos++;
+          }
+          take("]");
+        } else if (token === "{") {
+          value2 = /* @__PURE__ */ Object.create(null);
+          while (tokens[pos] !== "}") {
+            if (Object.keys(value2).length >= 32) throw new AtlasError("Object limit");
+            const key = tokens[pos++];
+            if (!key || !/^(?:[A-Za-z_]\w*|".*"|'.*')$/.test(key)) throw new AtlasError("Invalid key");
+            take(":");
+            value2[/^["']/.test(key) ? string(key) : key] = read(0, level + 1);
+            if (tokens[pos] !== ",") break;
+            pos++;
+          }
+          take("}");
+        } else if (token && /^["']/.test(token)) value2 = string(token);
+        else if (token && /^(?:\d|\.\d)/.test(token)) value2 = Number(token);
+        else if (token === "true" || token === "false" || token === "null") value2 = { true: true, false: false, null: null }[token];
+        else if (token === "Math" && tokens[pos] === "." && tokens[pos + 1] === "pow") {
+          pos += 2;
+          take("(");
+          const a = read(0, level + 1);
+          take(",");
+          const b = read(0, level + 1);
+          take(")");
+          if (typeof a !== "number" || typeof b !== "number" || Math.abs(b) > 1024) throw new AtlasError("Power limit");
+          value2 = Math.pow(a, b);
+        } else if (token === "Math" && tokens[pos] === "." && tokens[pos + 1] === "floor") {
+          pos += 2;
+          take("(");
+          const number = read(0, level + 1);
+          take(")");
+          if (typeof number !== "number") throw new AtlasError("Expected number");
+          value2 = Math.floor(number);
+        } else if (token && own(values, token)) value2 = values[token];
+        else throw new AtlasError("Unsupported expression");
+        bounded(value2);
+        while (tokens[pos] === ".") {
+          pos++;
+          const key = tokens[pos++];
+          if (!value2 || typeof value2 !== "object" || Array.isArray(value2) || !own(value2, key)) throw new AtlasError("Unsupported property");
+          value2 = value2[key];
+        }
+        while (own(precedence, tokens[pos]) && precedence[tokens[pos]] >= min) {
+          const op = tokens[pos++];
+          const right = read(precedence[op] + 1, level + 1);
+          if ("+-*/%".includes(op)) {
+            if (typeof value2 !== "number" || typeof right !== "number") throw new AtlasError("Expected numeric operands");
+            value2 = { "+": () => value2 + right, "-": () => value2 - right, "*": () => value2 * right, "/": () => value2 / right, "%": () => value2 % right }[op]();
+          } else value2 = { "===": () => value2 === right, "==": () => value2 === right, "<": () => value2 < right, "<=": () => value2 <= right, ">": () => value2 > right, ">=": () => value2 >= right, "||": () => Boolean(value2 || right), "&&": () => Boolean(value2 && right) }[op]();
+          bounded(value2);
+        }
+        if (min === 0 && tokens[pos] === "?") {
+          pos++;
+          const yes = read(0, level + 1);
+          take(":");
+          const no = read(0, level + 1);
+          value2 = value2 ? yes : no;
+        }
+        return value2;
+      }
+      const value = read();
+      if (pos !== tokens.length) throw new AtlasError("Trailing expression");
+      return value;
+    }
+    function expand(source, values = /* @__PURE__ */ Object.create(null), depth = 0) {
+      if (depth > 8 || source.length > 1e5) throw new AtlasError("Template limit");
+      values = Object.assign(/* @__PURE__ */ Object.create(null), values);
+      let output = "", pos = 0;
+      while (pos < source.length) {
+        const start = source.indexOf("{", pos);
+        if (start < 0) {
+          output += source.slice(pos);
+          break;
+        }
+        output += source.slice(pos, start);
+        const [inner, end] = braced(source, start);
+        const loop = /^#each\s+(.+)\s+as\s+(\w+)(?:\s*,\s*(\w+))?$/s.exec(inner);
+        if (loop) {
+          let nesting = 1, cursor = end, close;
+          while (nesting) {
+            const marker = /\{#each\b|\{\/each\}/.exec(source.slice(cursor));
+            if (!marker) throw new AtlasError("Unclosed loop");
+            close = cursor + marker.index;
+            nesting += marker[0].startsWith("{#") ? 1 : -1;
+            cursor = close + marker[0].length;
+          }
+          const items = expression(loop[1], values);
+          if (!Array.isArray(items) || items.length > 256) throw new AtlasError("Loop limit");
+          items.forEach((item, index) => {
+            const scope = { ...values, [loop[2]]: item };
+            if (loop[3]) scope[loop[3]] = index;
+            output += expand(source.slice(end, close), scope, depth + 1);
+            if (output.length > 2e5) throw new AtlasError("Output limit");
+          });
+          pos = cursor;
+          continue;
+        }
+        const state = /^@body\s+const\s+\[(\w+),\s*\w+\]\s*=\s*DIL\.useState\((.+)\)\s*;?$/.exec(inner);
+        if (state) values[state[1]] = expression(state[2], values);
+        else {
+          const event = /\s+on[A-Z]\w*=\s*$/.exec(output);
+          if (event) output = output.slice(0, event.index);
+          else {
+            const value = escapeHtml(valueText(expression(inner, values)));
+            output += output.endsWith("=") ? `"${value}"` : value;
+          }
+        }
+        if (output.length > 2e5) throw new AtlasError("Output limit");
+        pos = end;
+      }
+      return output;
+    }
+    var svgAttributes = { fillOpacity: "fill-opacity", strokeOpacity: "stroke-opacity", strokeWidth: "stroke-width", strokeDasharray: "stroke-dasharray", strokeLinecap: "stroke-linecap", strokeLinejoin: "stroke-linejoin", textAnchor: "text-anchor", fontSize: "font-size", fontWeight: "font-weight", dominantBaseline: "dominant-baseline", clipPath: "clip-path" };
+    function normalizeSvgAttributes(source) {
+      return source.replace(new RegExp("\\b(" + Object.keys(svgAttributes).join("|") + ")(?=\\s*=)", "g"), (name) => svgAttributes[name]);
+    }
+    function unescape2(value) {
+      return value.replace(/&(quot|#039|lt|gt|amp);/g, (_, entity) => ({ quot: '"', "#039": "'", lt: "<", gt: ">", amp: "&" })[entity]);
+    }
+    function renderCard(source, svg, inline) {
+      const svgs = [];
+      const expanded = expand(source).replace(/<svg\b[\s\S]*?<\/svg\s*>/g, (source2) => {
+        svgs.push(svg(normalizeSvgAttributes(source2)));
+        return `ATLASGRAPHIC${svgs.length - 1}END`;
+      });
+      const tags = { card: "section", row: "div", box: "div", grid: "div", "grid-item": "div", caption: "div", text: "span", title: "strong" };
+      const stack = [];
+      let output = "";
+      for (const piece of expanded.split(/(<\/?[A-Za-z][^>]*>)/)) {
+        if (!piece.startsWith("<")) {
+          output += piece.trim() ? inline(piece.trim()) : " ";
+          continue;
+        }
+        const match = /^<(\/?)([\w-]+)\b([^>]*?)(\/?)>$/.exec(piece);
+        if (!match) throw new AtlasError("Invalid tag");
+        const [, close, name, raw, selfclose] = match;
+        if (!own(tags, name) && !["divider", "spacer", "slider"].includes(name)) throw new AtlasError("Unsupported component");
+        if (close) {
+          if (stack.pop() !== name) throw new AtlasError("Unbalanced component");
+          output += `</${tags[name]}>`;
+          continue;
+        }
+        const attrs = Object.fromEntries([...raw.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+        const styles = [];
+        if (name === "divider") {
+          output += "<hr>";
+          continue;
+        }
+        if (name === "spacer") {
+          output += '<span style="flex:1"></span>';
+          continue;
+        }
+        if (name === "slider") {
+          const value = attrs.value || "";
+          const [min, max, current] = [Number(attrs.min ?? 0), Number(attrs.max ?? 100), Number(attrs.value ?? 0)];
+          if (![min, max, current].every(Number.isFinite) || max <= min) throw new AtlasError("Invalid slider bounds");
+          const position = Math.max(0, Math.min(100, 100 * (current - min) / (max - min)));
+          const marks = JSON.parse(unescape2(attrs.marks || "[]"));
+          if (!Array.isArray(marks) || marks.length > 32) throw new AtlasError("Invalid slider marks");
+          const labels = marks.filter((mark) => mark && own(mark, "label")).map((mark) => `<span>${escapeHtml(mark.label)}</span>`).join("");
+          output += `<div class="atlas-slider" role="img" aria-label="Saved slider value: ${escapeHtml(value)}"><div class="atlas-slider-track"><span style="left:${position}%"></span></div><div class="atlas-slider-marks">${labels}</div></div><div class="atlas-static-state">Initial state: ${escapeHtml(value)} (static export)</div>`;
+          continue;
+        }
+        if (["card", "box", "row", "grid"].includes(name)) {
+          if (name === "grid") {
+            const columns = attrs.columns || "1";
+            if (!/^[1-6]$/.test(columns)) throw new AtlasError("Grid column limit");
+            styles.push("display:grid", `grid-template-columns:repeat(${columns},minmax(0,1fr))`);
+          } else styles.push("display:flex", `flex-direction:${name === "row" ? "row" : "column"}`);
+          if (/^\d{1,2}$/.test(attrs.gap)) styles.push(`gap:${Number(attrs.gap) * 4}px`);
+        }
+        for (const [key, property] of [["width", "width"], ["height", "height"], ["size", "width"]]) {
+          const value = attrs[key] || "";
+          if (/^\d+(?:\.\d+)?(?:px|%)?$/.test(value)) {
+            styles.push(`${property}:${value}${/(?:px|%)$/.test(value) ? "" : "px"}`);
+            if (key === "size") styles.push(`height:${value}`);
+          }
+        }
+        if (/^#[\da-fA-F]{3,8}$/.test(attrs.background)) styles.push(`background:${attrs.background}`);
+        else if (attrs.background === "surface-tertiary") styles.push("background:#e3e5e8");
+        if (attrs.radius === "full") styles.push("border-radius:999px");
+        if (attrs.align === "center") styles.push("align-items:center");
+        if (attrs.justify === "center") styles.push("justify-content:center");
+        if (attrs.wrap === "wrap") styles.push("flex-wrap:wrap");
+        output += `<${tags[name]} class="atlas-${name}" style="${styles.join(";")}">`;
+        if (selfclose) output += `</${tags[name]}>`;
+        else stack.push(name);
+      }
+      if (stack.length) throw new AtlasError("Unclosed component");
+      svgs.forEach((graphic, index) => {
+        output = output.replaceAll(`ATLASGRAPHIC${index}END`, graphic);
+      });
+      return output.replaceAll("\n", " ");
+    }
+    function renderAtlasCards(source, svg, inline, finish = (value) => value) {
+      const lines = source.match(/[^\n]*\n|[^\n]+$/g) || [];
+      let fence = null;
+      for (let index = 0; index < lines.length; index++) {
+        const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[index].replace(/[\r\n]+$/, ""));
+        if (mark) {
+          if (fence === null) fence = mark[1];
+          else if (mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+        }
+        if (fence === null && /^ {0,3}<card\b/.test(lines[index])) {
+          let end = index;
+          while (end < lines.length && end - index < 500 && !lines[end].includes("</card>")) end++;
+          if (end < lines.length && lines[end].includes("</card>")) {
+            try {
+              let rendered = renderCard(lines.slice(index, end + 1).join(""), svg, inline);
+              rendered = rendered.replace("<section ", `<section data-md-line-start="${index}" data-md-line-end="${end + 1}" `);
+              lines[index] = finish(rendered) + (lines[index].endsWith("\n") ? "\n" : "");
+              for (let pos = index + 1; pos <= end; pos++) lines[pos] = lines[pos].endsWith("\n") ? "\n" : "";
+            } catch (error) {
+              if (!(error instanceof AtlasError || error instanceof SyntaxError || error instanceof TypeError || error instanceof RangeError)) throw error;
+            }
+            index = end;
+          }
+        }
+      }
+      return lines.join("");
+    }
+    module2.exports = { AtlasError, expression, expand, normalizeSvgAttributes, renderAtlasCards };
+  }
+});
+
 // src/dilSvg.js
 var require_dilSvg = __commonJS({
   "src/dilSvg.js"(exports2, module2) {
@@ -122,74 +510,11 @@ var require_dilSvg = __commonJS({
   }
 });
 
-// src/utils.js
-var require_utils = __commonJS({
-  "src/utils.js"(exports2, module2) {
-    "use strict";
-    var crypto = require("node:crypto");
-    var path = require("node:path");
-    function escapeHtml(value) {
-      return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
-    }
-    function sha1(value) {
-      return crypto.createHash("sha1").update(String(value ?? ""), "utf8").digest("hex");
-    }
-    function nonce() {
-      return crypto.randomBytes(18).toString("base64url");
-    }
-    function isMarkdownPath(value) {
-      return /\.(?:md|markdown)$/i.test(String(value ?? "").split(/[?#]/, 1)[0]);
-    }
-    function isExternalHref(value) {
-      return /^(?:https?:|mailto:|tel:)/i.test(String(value ?? "").trim());
-    }
-    function isAnchorHref(value) {
-      return String(value ?? "").trim().startsWith("#");
-    }
-    function decodePathComponentSafely(value) {
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return value;
-      }
-    }
-    function stripQueryAndFragment(value) {
-      return String(value ?? "").split("#", 1)[0].split("?", 1)[0];
-    }
-    function resolveRelativeFile(documentPath, href) {
-      const raw = decodePathComponentSafely(stripQueryAndFragment(String(href ?? "").trim()));
-      if (!raw || isExternalHref(raw) || isAnchorHref(raw) || raw.startsWith("data:")) {
-        return null;
-      }
-      if (raw.startsWith("file:")) {
-        try {
-          return new URL(raw).pathname;
-        } catch {
-          return null;
-        }
-      }
-      return path.resolve(path.dirname(documentPath), raw);
-    }
-    function textToBase64(value) {
-      return Buffer.from(String(value ?? ""), "utf8").toString("base64");
-    }
-    module2.exports = {
-      escapeHtml,
-      sha1,
-      nonce,
-      isMarkdownPath,
-      isExternalHref,
-      isAnchorHref,
-      resolveRelativeFile,
-      textToBase64
-    };
-  }
-});
-
 // src/diagramRenderers.js
 var require_diagramRenderers = __commonJS({
   "src/diagramRenderers.js"(exports2, module2) {
     "use strict";
+    var { expand, normalizeSvgAttributes } = require_atlas();
     var { compileDilSvg } = require_dilSvg();
     var fs = require("node:fs");
     var fsp = require("node:fs/promises");
@@ -210,7 +535,12 @@ var require_diagramRenderers = __commonJS({
       const svg = normalized.replace(/^\s*<\?xml[\s\S]*?\?>\s*/i, "").replace(/^\s*<!doctype[\s\S]*?>\s*/i, "");
       let compiled;
       try {
-        compiled = compileDilSvg(svg);
+        try {
+          compiled = compileDilSvg(svg);
+        } catch {
+          compiled = expand(svg);
+        }
+        compiled = normalizeSvgAttributes(compiled);
       } catch (error) {
         return { svg: "", error: `Unsupported ChatGPT DIL SVG template: ${error.message}` };
       }
@@ -224,8 +554,24 @@ var require_diagramRenderers = __commonJS({
       if (!/^<svg\b/i.test(compiled) || !/<\/svg\s*>\s*$/i.test(compiled)) {
         return { svg: "", error: "Embedded SVG must have an <svg> root element." };
       }
+      compiled = compiled.replace(/^<svg\b([^>]*)>/i, (_tag, attributes) => {
+        const attr = (name) => new RegExp("(?:^|\\s)" + name + `\\s*=\\s*(["'])(.*?)\\1`).exec(attributes)?.[2];
+        let normalized2 = attributes;
+        if (!attr("xmlns")) normalized2 += ' xmlns="http://www.w3.org/2000/svg"';
+        if (!attr("font-family")) normalized2 += ' font-family="Arial, Helvetica, sans-serif"';
+        const viewBox = (attr("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+        if (viewBox.length === 4 && viewBox.every(Number.isFinite) && viewBox[2] > 0 && viewBox[2] <= 1e5 && viewBox[3] > 0 && viewBox[3] <= 1e5) {
+          for (const [name, value] of [["width", viewBox[2]], ["height", viewBox[3]]]) {
+            if (!attr(name) || attr(name).endsWith("%")) {
+              normalized2 = normalized2.replace(new RegExp("\\s+" + name + `\\s*=\\s*["'][^"']*["']`, "g"), "");
+              normalized2 += ` ${name}="${value}"`;
+            }
+          }
+        }
+        return `<svg${normalized2}>`;
+      });
       const cleaned = compiled.replace(/<(?:script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\/(?:script|foreignObject|iframe|object|embed)\s*>/gi, "").replace(/\s+on[a-z0-9:_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/\s+(?:href|xlink:href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\1/gi, "").replace(/\s+(?:href|xlink:href|src)\s*=\s*javascript:[^\s>]+/gi, "");
-      const themed = /\bcurrentColor\b/i.test(cleaned) ? cleaned.replace(/(<svg\b[^>]*>)/i, "$1<style>:root{color:#111827}@media (prefers-color-scheme:dark){:root{color:#f8fafc}}</style>") : cleaned;
+      const themed = /\bcurrentColor\b/i.test(cleaned) && !/^<svg\b[^>]*\scolor\s*=/i.test(cleaned) ? cleaned.replace(/(<svg\b[^>]*>)/i, "$1<style>:root{color:#111827}@media (prefers-color-scheme:dark){:root{color:#f8fafc}}</style>") : cleaned;
       return { svg: themed, error: "" };
     }
     function runProcessWithInput(command, args, input, options = {}) {
@@ -6634,7 +6980,7 @@ var require_dilMarkdown = __commonJS({
     var { escapeHtml } = require_utils();
     function normalizeDilMarkdown(markdown) {
       const source = String(markdown || "");
-      if (!/<(?:box|row|grid|grid-item|CodeBlock|AsyncImage)\b/.test(source)) return source;
+      if (!/<(?:box|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b/.test(source)) return source;
       const converted = source.replace(/<CodeBlock\b([^>]*)>([\s\S]*?)<\/CodeBlock>/g, (_match, attrs, content) => {
         const language = /\blanguage="([A-Za-z0-9_-]{1,32})"/.exec(attrs);
         const lang = language ? language[1] : "text";
@@ -68982,6 +69328,7 @@ var require_renderer = __commonJS({
     "use strict";
     var MarkdownIt = require_index_cjs4();
     var { prepareForms, finishForms } = require_formFields();
+    var { renderAtlasCards } = require_atlas();
     var { normalizeDilMarkdown } = require_dilMarkdown();
     var { renderKnownDilWidgets } = require_dilWidgets();
     var taskLists = require_markdown_it_task_lists();
@@ -69063,7 +69410,22 @@ var require_renderer = __commonJS({
         return original(tokens, index, options);
       };
     }
-    function sanitizeRenderedMarkdown(body) {
+    function sanitizeRenderedMarkdown(body, atlas = false) {
+      const allowedStyles = { "*": {
+        display: [/^(?:flex|grid)$/],
+        "flex-direction": [/^(?:row|column)$/],
+        "grid-template-columns": [/^repeat\([1-6],\s*minmax\(0,\s*1fr\)\)$/],
+        gap: [/^\d{1,3}px$/],
+        width: [/^\d+(?:\.\d+)?(?:px|%)$/],
+        height: [/^\d+(?:\.\d+)?px$/],
+        background: [/^#[\da-fA-F]{3,8}$/],
+        "border-radius": [/^999px$/],
+        "align-items": [/^center$/],
+        "justify-content": [/^center$/],
+        "flex-wrap": [/^wrap$/],
+        flex: [/^1$/],
+        left: [/^\d+(?:\.\d+)?%$/]
+      } };
       return sanitizeHtml(body, {
         allowedTags: sanitizeHtml.defaults.allowedTags.concat([
           "img",
@@ -69082,7 +69444,7 @@ var require_renderer = __commonJS({
           "button"
         ]),
         allowedAttributes: {
-          "*": ["class", "id", "title", "aria-label", "aria-pressed", "role", "tabindex", "data-*"],
+          "*": ["class", "id", "title", "aria-label", "aria-pressed", "role", "tabindex", "data-*", ...atlas ? ["style"] : []],
           a: ["href", "title", "data-mdext-href", "data-mdext-external"],
           img: ["src", "alt", "title", "width", "height", "loading"],
           code: ["class"],
@@ -69090,6 +69452,7 @@ var require_renderer = __commonJS({
           input: ["type", "checked", "disabled"],
           button: ["type", "aria-pressed", "class", "data-*"]
         },
+        ...atlas ? { allowedStyles } : {},
         allowedSchemes: ["http", "https", "mailto", "tel", "data"],
         allowedSchemesByTag: {
           img: ["http", "https", "data"]
@@ -69100,11 +69463,11 @@ var require_renderer = __commonJS({
     }
     function transformCallouts(body) {
       return body.replace(
-        /<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([^<]*)<\/p>([\s\S]*?)<\/blockquote>/gi,
-        (_match, blockAttrs, _pAttrs, type, customTitle, rest) => {
+        /<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\r\n<]*)(?:\r?\n)?([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
+        (_match, blockAttrs, pAttrs, type, customTitle, firstParagraph, rest) => {
           const [cssKind, icon, defaultTitle] = CALLOUTS[String(type).toUpperCase()] || CALLOUTS.NOTE;
           const title = String(customTitle || "").trim() || defaultTitle;
-          return `<aside class="mdext-callout mdext-callout-${cssKind}"${blockAttrs}><div class="mdext-callout-title"><span class="mdext-callout-icon">${icon}</span>${escapeHtml(title)}</div><div class="mdext-callout-content">${rest}</div></aside>`;
+          return `<aside class="mdext-callout mdext-callout-${cssKind}"${blockAttrs}><div class="mdext-callout-title"><span class="mdext-callout-icon">${icon}</span>${escapeHtml(title)}</div><div class="mdext-callout-content">${firstParagraph.trim() ? `<p${pAttrs}>${firstParagraph}</p>` : ""}${rest}</div></aside>`;
         }
       );
     }
@@ -69171,6 +69534,21 @@ var require_renderer = __commonJS({
     }
     async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRenderers }) {
       const md = createMarkdownRenderer();
+      const normalizeLink = md.normalizeLink.bind(md);
+      md.normalizeLink = (value) => {
+        const prefix = /^data:application\/octet-stream;base64,/i.exec(value);
+        if (prefix) {
+          const data = value.slice(prefix[0].length);
+          const bytes = Buffer.from(data.slice(0, 32), "base64");
+          let mime = "";
+          if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) mime = "image/png";
+          else if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) mime = "image/jpeg";
+          else if (/^GIF8[79]a/.test(bytes.toString("ascii"))) mime = "image/gif";
+          else if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") mime = "image/webp";
+          if (mime) return normalizeLink(`data:${mime};base64,${data}`);
+        }
+        return normalizeLink(value);
+      };
       addSourceLineMetadata(md);
       const diagrams = [];
       const embeddedSvgs = [];
@@ -69236,7 +69614,16 @@ var require_renderer = __commonJS({
         return defaultLinkOpen(tokens, index, options, env, self);
       };
       const forms = prepareForms(String(markdown || ""));
-      let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(forms.source), embeddedSvgs)));
+      const cards = [];
+      const cardSource = renderAtlasCards(forms.source, (source) => {
+        const result = diagramRenderers.renderEmbeddedSvg(source.replace(/<svg\b([^>]*)>/, (tag, attributes) => /\scolor\s*=/.test(attributes) ? tag : `<svg color="#222"${attributes}>`));
+        return embeddedSvgShell(result);
+      }, (source) => md.renderInline(source), (card) => {
+        const id = `atlas-${cards.length}-${sha1(card).slice(0, 12)}`;
+        cards.push({ id, body: sanitizeRenderedMarkdown(card, true) });
+        return `<div data-atlas-placeholder="${id}"></div>`;
+      });
+      let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(cardSource), embeddedSvgs)));
       body = transformCallouts(body);
       for (const embeddedSvg of embeddedSvgs) {
         const result = typeof diagramRenderers?.renderEmbeddedSvg === "function" ? diagramRenderers.renderEmbeddedSvg(embeddedSvg.source) : { dataUri: "", error: "Embedded SVG renderer is unavailable." };
@@ -69248,6 +69635,9 @@ var require_renderer = __commonJS({
         }));
       }
       body = sanitizeRenderedMarkdown(body);
+      for (const card of cards) {
+        body = body.replace(`<div data-atlas-placeholder="${card.id}"></div>`, card.body);
+      }
       const rendered = await Promise.all(diagrams.map(async (diagram) => {
         if (diagram.kind === "mermaid") {
           const result2 = await diagramRenderers.renderMermaid(diagram.source);
@@ -69271,7 +69661,7 @@ var require_renderer = __commonJS({
         body = body.replace(placeholder, diagramShell(diagram));
       }
       body = finishForms(body, forms);
-      return { formFieldCount: forms.fields.length, formRevision: forms.revision, formError: forms.error, body, diagramCount: diagrams.length, embeddedSvgCount: embeddedSvgs.length };
+      return { formFieldCount: forms.fields.length, formRevision: forms.revision, formError: forms.error, body, diagramCount: diagrams.length, embeddedSvgCount: embeddedSvgs.length + cards.reduce((count, card) => count + (card.body.match(/class="mdext-embedded-svg"/g) || []).length, 0) };
     }
     module2.exports = {
       renderMarkdown,
@@ -69464,6 +69854,7 @@ var require_webview = __commonJS({
       const searchCompatScript = resourceUri(webview, context, "media", "searchCompat.js");
       const highlightCompatScript = resourceUri(webview, context, "media", "highlightCompat.js");
       const previewStyle = resourceUri(webview, context, "media", "preview.css");
+      const atlasStyle = resourceUri(webview, context, "media", "atlas.css");
       const dilWidgetStyle = resourceUri(webview, context, "media", "dilWidgets.css");
       const highlightStyle = resourceUri(webview, context, "media", "vendor", "highlight.css");
       const mermaidScript = resourceUri(webview, context, "media", "vendor", "mermaid.min.js");
@@ -69484,6 +69875,7 @@ var require_webview = __commonJS({
   <meta http-equiv="Content-Security-Policy" content="${csp}">
   <link rel="stylesheet" href="${previewStyle}">
   <link rel="stylesheet" href="${dilWidgetStyle}">
+  <link rel="stylesheet" href="${atlasStyle}">
   <link rel="stylesheet" href="${highlightStyle}">
   <script nonce="${scriptNonce}">
     window.MathJax = {

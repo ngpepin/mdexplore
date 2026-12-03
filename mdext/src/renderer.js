@@ -2,6 +2,7 @@
 
 const MarkdownIt = require('markdown-it');
 const { prepareForms, finishForms } = require('./formFields');
+const { renderAtlasCards } = require('./atlas');
 const { normalizeDilMarkdown } = require('./dilMarkdown');
 const { renderKnownDilWidgets } = require('./dilWidgets');
 const taskLists = require('markdown-it-task-lists');
@@ -92,14 +93,23 @@ function addSourceLineMetadata(md) {
   };
 }
 
-function sanitizeRenderedMarkdown(body) {
+function sanitizeRenderedMarkdown(body, atlas = false) {
+  const allowedStyles = { '*': {
+    display: [/^(?:flex|grid)$/], 'flex-direction': [/^(?:row|column)$/],
+    'grid-template-columns': [/^repeat\([1-6],\s*minmax\(0,\s*1fr\)\)$/],
+    gap: [/^\d{1,3}px$/], width: [/^\d+(?:\.\d+)?(?:px|%)$/],
+    height: [/^\d+(?:\.\d+)?px$/], background: [/^#[\da-fA-F]{3,8}$/],
+    'border-radius': [/^999px$/], 'align-items': [/^center$/],
+    'justify-content': [/^center$/], 'flex-wrap': [/^wrap$/],
+    flex: [/^1$/], left: [/^\d+(?:\.\d+)?%$/],
+  } };
   return sanitizeHtml(body, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       'img', 'details', 'summary', 'mark', 'kbd', 's', 'del', 'ins', 'sub', 'sup',
       'aside', 'section', 'input', 'button',
     ]),
     allowedAttributes: {
-      '*': ['class', 'id', 'title', 'aria-label', 'aria-pressed', 'role', 'tabindex', 'data-*'],
+      '*': ['class', 'id', 'title', 'aria-label', 'aria-pressed', 'role', 'tabindex', 'data-*', ...(atlas ? ['style'] : [])],
       a: ['href', 'title', 'data-mdext-href', 'data-mdext-external'],
       img: ['src', 'alt', 'title', 'width', 'height', 'loading'],
       code: ['class'],
@@ -107,6 +117,7 @@ function sanitizeRenderedMarkdown(body) {
       input: ['type', 'checked', 'disabled'],
       button: ['type', 'aria-pressed', 'class', 'data-*'],
     },
+    ...(atlas ? { allowedStyles } : {}),
     allowedSchemes: ['http', 'https', 'mailto', 'tel', 'data'],
     allowedSchemesByTag: {
       img: ['http', 'https', 'data'],
@@ -118,13 +129,13 @@ function sanitizeRenderedMarkdown(body) {
 
 function transformCallouts(body) {
   return body.replace(
-    /<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([^<]*)<\/p>([\s\S]*?)<\/blockquote>/gi,
-    (_match, blockAttrs, _pAttrs, type, customTitle, rest) => {
+    /<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\r\n<]*)(?:\r?\n)?([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
+    (_match, blockAttrs, pAttrs, type, customTitle, firstParagraph, rest) => {
       const [cssKind, icon, defaultTitle] = CALLOUTS[String(type).toUpperCase()] || CALLOUTS.NOTE;
       const title = String(customTitle || '').trim() || defaultTitle;
       return `<aside class="mdext-callout mdext-callout-${cssKind}"${blockAttrs}>` +
         `<div class="mdext-callout-title"><span class="mdext-callout-icon">${icon}</span>${escapeHtml(title)}</div>` +
-        `<div class="mdext-callout-content">${rest}</div></aside>`;
+        `<div class="mdext-callout-content">${firstParagraph.trim() ? `<p${pAttrs}>${firstParagraph}</p>` : ''}${rest}</div></aside>`;
     },
   );
 }
@@ -222,6 +233,23 @@ function extractRawSvgBlocks(markdown, embeddedSvgs) {
 
 async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRenderers }) {
   const md = createMarkdownRenderer();
+  // Some older exports label actual raster images as application/octet-stream.
+  // Inspect only the small signature before letting Markdown parse the image.
+  const normalizeLink = md.normalizeLink.bind(md);
+  md.normalizeLink = value => {
+    const prefix = /^data:application\/octet-stream;base64,/i.exec(value);
+    if (prefix) {
+      const data = value.slice(prefix[0].length);
+      const bytes = Buffer.from(data.slice(0, 32), 'base64');
+      let mime = '';
+      if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) mime = 'image/png';
+      else if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) mime = 'image/jpeg';
+      else if (/^GIF8[79]a/.test(bytes.toString('ascii'))) mime = 'image/gif';
+      else if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') mime = 'image/webp';
+      if (mime) return normalizeLink(`data:${mime};base64,${data}`);
+    }
+    return normalizeLink(value);
+  };
   addSourceLineMetadata(md);
   const diagrams = [];
   const embeddedSvgs = [];
@@ -292,7 +320,18 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
   };
 
   const forms = prepareForms(String(markdown || ''));
-  let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(forms.source), embeddedSvgs)));
+  const cards = [];
+  const cardSource = renderAtlasCards(forms.source, source => {
+    // Static recovered cards have their own light surface in either VS Code theme.
+    const result = diagramRenderers.renderEmbeddedSvg(source.replace(/<svg\b([^>]*)>/, (tag, attributes) =>
+      /\scolor\s*=/.test(attributes) ? tag : `<svg color="#222"${attributes}>`));
+    return embeddedSvgShell(result);
+  }, source => md.renderInline(source), card => {
+    const id = `atlas-${cards.length}-${sha1(card).slice(0, 12)}`;
+    cards.push({ id, body: sanitizeRenderedMarkdown(card, true) });
+    return `<div data-atlas-placeholder="${id}"></div>`;
+  });
+  let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(cardSource), embeddedSvgs)));
   body = transformCallouts(body);
 
   for (const embeddedSvg of embeddedSvgs) {
@@ -308,6 +347,9 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
   }
 
   body = sanitizeRenderedMarkdown(body);
+  for (const card of cards) {
+    body = body.replace(`<div data-atlas-placeholder="${card.id}"></div>`, card.body);
+  }
 
   const rendered = await Promise.all(diagrams.map(async (diagram) => {
     if (diagram.kind === 'mermaid') {
@@ -334,7 +376,7 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
   }
 
   body = finishForms(body, forms);
-  return { formFieldCount: forms.fields.length, formRevision: forms.revision, formError: forms.error, body, diagramCount: diagrams.length, embeddedSvgCount: embeddedSvgs.length };
+  return { formFieldCount: forms.fields.length, formRevision: forms.revision, formError: forms.error, body, diagramCount: diagrams.length, embeddedSvgCount: embeddedSvgs.length + cards.reduce((count, card) => count + (card.body.match(/class="mdext-embedded-svg"/g) || []).length, 0) };
 }
 
 module.exports = {

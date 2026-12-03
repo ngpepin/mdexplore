@@ -22,8 +22,10 @@
 - **Diagram controls:** Fit, zoom, pan buttons, Ctrl/Cmd+wheel zoom, and pointer-drag panning.
 - **PlantUML:** local SVG rendering through Java and the bundled PlantUML jar.
 - **Embedded SVG:** fenced `svg` blocks and standalone raw `<svg>...</svg>` blocks render as cached SVG images instead of source markup; unchanged SVG source reuses the in-process cache while edits generate a new cache entry.
+- **ChatGPT ATLAS cards:** supported exported cards recover vector charts, legends, captions, initial slider values, and progress bars in preview and PDF. Tables remain selectable text. Recovery uses a bounded data/arithmetic parser, never JavaScript execution; controls show their initial state and unsupported components retain the existing fallback. SVG normalization supplies missing intrinsic sizes and converts JSX-style attributes so charts print reliably.
 - **mdexplore-style callouts:** NOTE, TIP, IMPORTANT, WARNING, and CAUTION blocks.
 - **Images and links:** relative images are resolved through VS Code webview resource URIs; relative Markdown links can reopen in mdExt.
+- **Tall screenshots (0.1.21):** ordinary images keep their aspect ratio and full source resolution, with display height capped at 70% of the preview viewport (up to 720 pixels) and five inches in PDFs. Older exports with raster images mislabeled as `application/octet-stream` are recognized by their file signatures. User callouts preserve images and text in the same paragraph.
 - **PDF creation:** the preview header includes a `PDF` button that waits for fonts and images, switches the rendered preview to PDF-safe layout, snapshots the already-rendered DOM, then hands that HTML to PySide6 Qt WebEngine's native `printToPdf` path. The resulting `<filename>.pdf` is written beside the Markdown source without VS Code's print dialog and without html2canvas/jsPDF rasterization.
 - **Source navigation:** double-click rendered content with source-line metadata to reveal the corresponding source line.
 
@@ -67,6 +69,16 @@ The bundled `mmdr` executable targets **Linux x64**, matching mdexplore's curren
 ## Security model
 
 Preview HTML is sanitized before it enters the webview. The webview uses a restrictive Content Security Policy and loads Mermaid, MathJax, styles, and images only from allowed local resources, HTTPS, or embedded data images.
+
+ATLAS recovery in `src/atlas.js` mirrors the Python viewer's static recovery, including bounded grids, counted loops, remainder arithmetic, and `Math.floor` for the Maya numeral example. Only generated cards receive a small allowlist of layout styles; ordinary source HTML keeps the existing sanitizer. Card CSS comes from `../assets/css/preview/atlas.css` and is copied into `media/atlas.css` during builds. `test/atlas.test.js` covers all three supplied ATLAS reports, calculations, unsupported expressions, source-line preservation, and SVG sizing. This remains partial ATLAS support; rendered SVG/semantic Markdown from the updated exporter is the preferred format for new captures.
+
+From the repository root, run the actual webview/PDF regression with:
+
+```bash
+MDEXPLORE_ATLAS_ARTIFACTS=/tmp/mdext-atlas-review xvfb-run -a .venv/bin/python -m unittest tests.test_mdext_atlas_preview -v
+```
+
+This uses mdExt's scripts and PDF helper with a stub for VS Code messaging. It checks printed chart pixels, selectable text, caption pagination, table counts, and restoration of the preview after exporting.
 
 ## License
 

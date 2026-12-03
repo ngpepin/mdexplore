@@ -106,6 +106,7 @@ from PySide6.QtWidgets import (
 )
 
 from mdexplore_app.dil_svg import DilSvgError, expand_dil_svg
+from mdexplore_app.atlas import AtlasError, expand as expand_atlas, render_atlas_cards, normalize_svg_attributes
 from mdexplore_app.dil_markdown import normalize_dil_markdown
 from mdexplore_app.dil_widgets import render_known_dil_widgets
 from mdexplore_app.constants import (
@@ -1024,8 +1025,12 @@ class MarkdownRenderer:
         # Legacy ChatGPT exports sometimes contain declarative DIL templates
         # rather than already-rendered SVG. Expand only a safe, bounded subset.
         try:
-            source = expand_dil_svg(source)
-        except DilSvgError as exc:
+            try:
+                source = expand_dil_svg(source)
+            except DilSvgError:
+                source = expand_atlas(source)
+            source = normalize_svg_attributes(source)
+        except (DilSvgError, AtlasError) as exc:
             return None, f"Unsupported ChatGPT DIL SVG template: {exc}"
         source = re.sub(
             r'\bxmlns\s*=\s*"[^"\n]*"',
@@ -1046,6 +1051,23 @@ class MarkdownRenderer:
 
         if local_name(root.tag) != "svg":
             return None, "Embedded SVG must have an <svg> root element"
+        if not root.tag.startswith("{"):
+            root.set("xmlns", "http://www.w3.org/2000/svg")
+        if "font-family" not in root.attrib:
+            root.set("font-family", "Arial, Helvetica, sans-serif")
+        # A percentage-only SVG has no intrinsic width in Chromium's print
+        # layout. Give the image a natural size; CSS still scales the preview.
+        view_box = re.split(r"[\s,]+", root.get("viewBox", "").strip())
+        if len(view_box) == 4:
+            try:
+                width, height = float(view_box[2]), float(view_box[3])
+                if 0 < width <= 100000 and 0 < height <= 100000:
+                    if not root.get("width") or root.get("width", "").endswith("%"):
+                        root.set("width", f"{width:g}")
+                    if not root.get("height") or root.get("height", "").endswith("%"):
+                        root.set("height", f"{height:g}")
+            except ValueError:
+                pass
 
         forbidden_tags = {"script", "foreignobject"}
         for parent in list(root.iter()):
@@ -1841,6 +1863,11 @@ class MarkdownRenderer:
         form_revision = _form_revision(form_source if form_source is not None else markdown_text)
         markdown_text, form_fields, form_error = _prepare_forms(markdown_text)
         prepared_markdown = self._prepare_markdown_for_render(markdown_text)
+        prepared_markdown = render_atlas_cards(
+            prepared_markdown,
+            lambda svg: self._render_embedded_svg_fence_html(svg, ""),
+            self._md.renderInline,
+        )
         prepared_markdown = self._rewrite_raw_embedded_svg_blocks(prepared_markdown)
         prepared_markdown = render_known_dil_widgets(prepared_markdown)
         prepared_markdown = normalize_dil_markdown(prepared_markdown)
@@ -1896,6 +1923,9 @@ class MarkdownRenderer:
                 "__BODY_HTML__": _finish_forms(body, form_fields),
             },
         )
+        if 'class="atlas-card"' in prepared_markdown:
+            atlas_css = (Path(__file__).resolve().parent / "assets/css/preview/atlas.css").read_text(encoding="utf-8")
+            document_html = document_html.replace("</head>", '<style>' + atlas_css + '</style></head>')
         if 'data-aigile-readiness="1"' in prepared_markdown or 'data-aigile-roadmap="1"' in prepared_markdown:
             widget_css = (
                 Path(__file__).resolve().parent / "assets/css/preview/dil_widgets.css"

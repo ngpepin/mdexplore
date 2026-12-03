@@ -17,6 +17,7 @@ function getWebviewHtml(webview, context) {
   const searchCompatScript = resourceUri(webview, context, 'media', 'searchCompat.js');
   const highlightCompatScript = resourceUri(webview, context, 'media', 'highlightCompat.js');
   const previewStyle = resourceUri(webview, context, 'media', 'preview.css');
+  const atlasStyle = resourceUri(webview, context, 'media', 'atlas.css');
   const dilWidgetStyle = resourceUri(webview, context, 'media', 'dilWidgets.css');
   const highlightStyle = resourceUri(webview, context, 'media', 'vendor', 'highlight.css');
   const mermaidScript = resourceUri(webview, context, 'media', 'vendor', 'mermaid.min.js');
@@ -38,6 +39,7 @@ function getWebviewHtml(webview, context) {
   <meta http-equiv="Content-Security-Policy" content="${csp}">
   <link rel="stylesheet" href="${previewStyle}">
   <link rel="stylesheet" href="${dilWidgetStyle}">
+  <link rel="stylesheet" href="${atlasStyle}">
   <link rel="stylesheet" href="${highlightStyle}">
   <script nonce="${scriptNonce}">
     window.MathJax = {

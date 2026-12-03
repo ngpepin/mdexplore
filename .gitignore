@@ -108,6 +108,8 @@ playwright-artifacts-*
 mdext/test/*
 # Retain the SVG renderer regression suite.
 !mdext/test/renderer.test.js
+!mdext/test/atlas.test.js
+!mdext/test/integration/atlasWebview.js
 !mdext/test/formFields.test.js
 !mdext/test/manifest.test.js
 !mdext/test/integration/

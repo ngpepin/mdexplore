@@ -189,6 +189,36 @@ callout boxes in preview and PDF output.
 if changed, it must re-render instead of showing stale cached HTML.
 - PlantUML rendering jobs must run off the UI thread to keep the window responsive.
 - Fenced `svg` blocks and standalone raw `<svg>...</svg>` Markdown blocks must render as SVG images rather than visible source markup. Their normalized, sanitized data URIs are cached in-process by source hash so revisiting an unchanged document avoids repeated SVG parsing/encoding; changing the SVG source must naturally produce a new cache entry.
+- Python ATLAS recovery lives in `mdexplore_app/atlas.py`, before raw SVG and
+  legacy DIL normalization. It accepts bounded literal data/arithmetic/loops,
+  whitelisted path generation, and initial state only; never execute JavaScript,
+  eval, event callbacks, or unknown component code. Unsupported cards fall back
+  intact. Preserve source line counts and card source-line attributes.
+  Grid recovery permits 1–6 columns; callback-free `Array.from({length:...})`
+  is limited to 256 integral items. Remainder must use JavaScript's sign rules,
+  and `Math.floor` is a single-argument numeric whitelist entry. Keep small
+  grid SVGs at intrinsic size rather than stretching them like full-width charts.
+- mdExt mirrors this recovery in `mdext/src/atlas.js`, tested by
+  `mdext/test/atlas.test.js`. Generated cards pass a narrowly scoped style
+  allowlist before reinsertion after the ordinary Markdown sanitizer. Never
+  enable source HTML styles globally to support cards. The extension build
+  copies shared `assets/css/preview/atlas.css` with its image-class prefix
+  adjusted; keep that asset in the build and output fingerprints.
+  `tests/test_mdext_atlas_preview.py` exercises the extension's real webview
+  and PDF helper, including preview restoration and chart pixels. Its print
+  stylesheet caps card chart height so legends and captions fit on Letter.
+- Embedded SVG normalization supplies XML namespace, missing font inheritance,
+  and numeric viewBox dimensions when intrinsic dimensions are absent/relative.
+  PDF preflight gives embedded SVG fences usable width and restores image styles
+  afterward. Do not group card-internal dividers into print heading wrappers:
+  that changes their flex layout. `tests/test_atlas_preview.py` checks actual
+  PDF chart pixels as well as preview restoration; DOM image readiness alone
+  did not catch the percentage-width SVG printing failure.
+- Ordinary images are bounded to `min(70vh, 720px)` in preview and five inches
+  high in PDFs, retaining aspect ratio and original pixels. Exclude embedded
+  SVG diagrams and PlantUML from this raster sizing path. Restore exact image
+  styles after exporting. Maya preview/PDF regressions check the uploaded image
+  is actually drawn on only one page and its preview dimensions are restored.
 - Raw SVG inside ordinary fenced code blocks must remain literal code and must not be converted.
 - Ordinary fenced code blocks are syntax-colored with Pygments when their declared language is recognized. Unlabeled fences are highlighted only when conservative code heuristics identify a language or establish that the block is clearly code; ambiguous prose/text fences must retain their prior plain rendering.
 - Embedded SVG images must not execute SVG scripts/event handlers or `javascript:` links.

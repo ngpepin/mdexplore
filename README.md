@@ -1070,6 +1070,51 @@ Example override:
 MDEXPLORE_MATHJAX_JS=/absolute/path/to/tex-svg.js /path/to/mdexplore/mdexplore.sh
 ```
 
+## ChatGPT ATLAS Markdown exports
+
+The Python viewer recovers supported ATLAS/DIL `<card>` exports as static cards
+with vector charts, legends, captions, initial slider values and progress bars.
+The supplied drug-elimination and memory-reclamation examples under
+`issues/Rendering-incl-ATLAS` now render in both preview and PDF. Ordinary tables
+remain selectable, searchable text. SVGs without intrinsic dimensions receive
+sizes from their viewBox so they do not disappear in Chromium printing.
+
+The Maya bars-and-dots example also recovers its six vector numerals in a
+three-column grid. Recovery supports bounded counted loops, remainder arithmetic,
+and `Math.floor`; it is still a limited compatibility layer, not full ATLAS support.
+For unfamiliar components, re-exporting the loaded conversation with the updated
+exporter is more reliable than interpreting its application source: rendered SVG
+and semantic text do not depend on the original drawing expressions.
+
+Ordinary images retain their aspect ratio and source resolution, with display
+height limited to 70% of the preview viewport (at most 720 pixels) and five inches
+in PDF output. Tall screenshots therefore fit on one page instead of spilling
+across several. Vector diagram controls retain their separate sizing behavior.
+
+The VS Code extension in `mdext/` provides the same static recovery from version
+0.1.20, with the Maya grid and screenshot sizing fixes in 0.1.21. Install its built
+VSIX through **Extensions: Install from VSIX…**, then reload VS Code.
+
+This is bounded declarative recovery, not JavaScript execution. Unsupported
+components retain the existing fallback; arbitrary exported applications are not
+run. Saved cards show their initial values, not live controls. Source Markdown
+is never rewritten. Old exports that omitted citation metadata cannot recover
+those source links from internal citation IDs alone.
+
+For new captures, use the rebuilt private exporter at
+`chatgpt-exporter/dist/chatgpt.user.js` (import it into Tampermonkey and reload the
+conversation). Its Markdown path preserves rendered SVG styling and math;
+complex graphical widgets can be embedded as 3× PNG data images. Text tables
+are never captured as screenshots. The rendered capture applies to visible
+messages in the open conversation; offscreen/unloaded messages and bulk exports
+still depend on the API source. HTML export behavior is unchanged.
+
+To reproduce the Python preview/PDF regression and optionally keep its outputs:
+
+```bash
+MDEXPLORE_ATLAS_ARTIFACTS=/tmp/atlas-review xvfb-run -a .venv/bin/python -m unittest tests.test_atlas_preview -v
+```
+
 ## Mermaid Local-First Configuration
 
 Mermaid rendering is local-first:

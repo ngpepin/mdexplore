@@ -83,6 +83,13 @@
       child.style.removeProperty("white-space");
     }
   }
+  // Restore exact image styles after all fence cleanup, including repeated exports.
+  for (const img of document.querySelectorAll("img[data-mdexplore-pdf-image-style]")) {
+    const originalStyle = img.getAttribute("data-mdexplore-pdf-image-style");
+    if (originalStyle) img.setAttribute("style", originalStyle);
+    else img.removeAttribute("style");
+    img.removeAttribute("data-mdexplore-pdf-image-style");
+  }
   for (const block of Array.from(document.querySelectorAll(".mdexplore-print-block[data-mdexplore-print-block='1']"))) {
     if (!(block instanceof HTMLElement)) {
       continue;

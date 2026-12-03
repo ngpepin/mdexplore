@@ -152,6 +152,7 @@
   .mdexplore-fence.mdexplore-print-allow-break .mermaid svg {
     max-height: none !important;
   }
+  .mdexplore-svg-fence { width: 100% !important; }
   main img:not(.plantuml) {
     display: block !important;
     width: auto !important;
@@ -288,6 +289,7 @@ body.mdexplore-pdf-export-mode main {
   margin: 0 !important;
   padding: 1.1rem 0.9rem 4rem 0.9rem !important;
 }
+body.mdexplore-pdf-export-mode .mdexplore-svg-fence { width: 100% !important; }
 body.mdexplore-pdf-export-mode main img:not(.plantuml) {
   display: block !important;
   width: auto !important;
@@ -476,7 +478,7 @@ body.mdexplore-pdf-export-mode .mdexplore-fence {
       svg.style.setProperty("max-height", "var(--mdexplore-print-diagram-max-height, none)", "important");
     }
 
-    // Expand regular markdown raster images to full printable content width.
+    // Fit ordinary images on one page, retaining aspect ratio and source pixels.
     for (const img of Array.from(document.querySelectorAll("main img"))) {
       if (!(img instanceof HTMLImageElement)) {
         continue;
@@ -487,13 +489,22 @@ body.mdexplore-pdf-export-mode .mdexplore-fence {
       if (img.closest(".mermaid")) {
         continue;
       }
+      if (!img.hasAttribute("data-mdexplore-pdf-image-style")) {
+        img.setAttribute("data-mdexplore-pdf-image-style", img.getAttribute("style") || "");
+      }
       img.style.removeProperty("transform");
       img.style.removeProperty("width");
       img.style.setProperty("display", "block", "important");
-      img.style.setProperty("width", "auto", "important");
+      const embeddedSvg = img.classList.contains("mdexplore-embedded-svg");
+      img.style.setProperty("width", embeddedSvg && !img.closest(".atlas-grid") ? "100%" : "auto", "important");
       img.style.setProperty("max-width", "100%", "important");
       img.style.setProperty("height", "auto", "important");
       img.style.setProperty("object-fit", "contain", "important");
+      if (!embeddedSvg) {
+        img.style.setProperty("max-height", "5in", "important");
+        img.style.setProperty("break-inside", "avoid", "important");
+        img.style.setProperty("page-break-inside", "avoid", "important");
+      }
     }
 
     // Prevent horizontal-scroll snapshots in PDF for long command/code lines.
@@ -1929,6 +1940,11 @@ body.mdexplore-pdf-export-mode .mdexplore-fence {
     }
 
     for (const rule of Array.from(document.querySelectorAll("hr"))) {
+      // Cards already own their flex layout and pagination boundary. Wrapping
+      // their divider and next row shrinks the row to its text width in print.
+      if (rule.closest(".atlas-card")) {
+        continue;
+      }
       if (!(rule instanceof HTMLElement)) {
         continue;
       }

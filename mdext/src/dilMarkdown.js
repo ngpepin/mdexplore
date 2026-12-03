@@ -6,7 +6,7 @@ const { escapeHtml } = require('./utils');
 
 function normalizeDilMarkdown(markdown) {
   const source = String(markdown || '');
-  if (!/<(?:box|row|grid|grid-item|CodeBlock|AsyncImage)\b/.test(source)) return source;
+  if (!/<(?:box|row|grid|grid-item|CodeBlock|AsyncImage|Cite)\b/.test(source)) return source;
 
   const converted = source.replace(/<CodeBlock\b([^>]*)>([\s\S]*?)<\/CodeBlock>/g, (_match, attrs, content) => {
     const language = /\blanguage="([A-Za-z0-9_-]{1,32})"/.exec(attrs);
