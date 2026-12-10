@@ -1122,13 +1122,18 @@ async function applyRender(message) {
     };
     updateHighlightButtons();
     suppressScrollEvents();
-    const targetLine = Number.isFinite(messageLine) ? messageLine : previousLine;
-    if (Number.isFinite(targetLine) && scrollToSourceLine(targetLine)) {
-      lastReportedLine = Math.max(0, Math.floor(targetLine));
+    // A form save must preserve the control's exact viewport position.
+    // Do not start a competing source-line scroll before restoring its anchor.
+    if (window.MdForm?.restoreScrollAnchor(content)) {
+      lastReportedLine = approximateTopVisibleLine();
     } else {
-      window.scrollTo({ top: previousTop, behavior: 'auto' });
+      const targetLine = Number.isFinite(messageLine) ? messageLine : previousLine;
+      if (Number.isFinite(targetLine) && scrollToSourceLine(targetLine)) {
+        lastReportedLine = Math.max(0, Math.floor(targetLine));
+      } else {
+        window.scrollTo({ top: previousTop, behavior: 'instant' });
+      }
     }
-    window.MdForm?.restoreScrollAnchor(content);
     setStatus(message.formError ? `Form editing unavailable: ${message.formError}` : 'Preview updated', Boolean(message.formError));
   }
 }

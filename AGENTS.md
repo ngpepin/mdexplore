@@ -145,3 +145,11 @@ For full architecture and behavior details, see `DEVELOPERS-AGENTS.md`.
 ## Opt-in Markdown forms
 
 See [MARKDOWN-FORMS.md](MARKDOWN-FORMS.md) for authoring, backup behavior and acceptance testing. Existing value edits are limited to explicit `mdform:field`, `mdform:text` and `mdform:check` regions. User-invoked preview context-menu actions may insert a new region after selected text or add a column immediately to the right in a rectangular pipe table; preserve all existing text and use the same backup/stale-source controls. New text fields default to the placeholder “Click to fill in”; new checkboxes default to “Done”; both labels are configurable in the insertion popup. Maintain parity between the Python and Node parsers/writers; keep the shared browser UI in `assets/js/preview/form_fields.js` and regenerate its mdext copy through `npm run build`. Saves retain the first `.preedit.md` snapshot, reject stale/dirty source and preserve unmarked content. Do not enable general preview editing.
+
+<!-- session-control:commit-storage:start -->
+## Session Control: commit saved sessions with your code
+
+Session Control saves chat sessions under `.chat/` in this workspace. When you commit code changes, stage and include any related changes under `.chat/` in the same commit as the related code changes, so the saved session history stays with the code it describes.
+
+Unless the user explicitly instructs otherwise for that commit, do not leave changes under `.chat/` unstaged or for a separate commit. This block is managed by Session Control; content outside the markers is not changed by it.
+<!-- session-control:commit-storage:end -->

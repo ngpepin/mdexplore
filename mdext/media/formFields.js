@@ -41,7 +41,7 @@
     const rect = element?.getBoundingClientRect?.();
     if (!rect || !Number.isFinite(rect.top)) return false;
     const delta = rect.top - scrollAnchor.top;
-    if (Math.abs(delta) > .5) window.scrollBy({ top: delta, left: 0, behavior: "auto" });
+    if (Math.abs(delta) > .5) window.scrollBy({ top: delta, left: 0, behavior: "instant" });
     return true;
   }
   function close() {
