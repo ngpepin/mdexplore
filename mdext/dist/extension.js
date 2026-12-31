@@ -69793,7 +69793,7 @@ var require_pdfExporter = __commonJS({
       }
       const detail = failures.length ? ` Checked: ${failures.map((item) => item.split("\n")[0]).join("; ")}` : "";
       throw new Error(
-        "Vector PDF export requires Python with PySide6 Qt WebEngine. Run the mdexplore install-update.sh setup or set mdExt.pdfPythonPath to a compatible Python executable." + detail
+        "Vector PDF export requires Python with PySide6 Qt WebEngine. Run mdexplore-python/install-update.sh in the mdexplore repository or set mdExt.pdfPythonPath to a compatible Python executable." + detail
       );
     }
     function escapeHtmlAttribute(value) {

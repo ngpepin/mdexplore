@@ -578,40 +578,62 @@ class PdfTreeMarkerScanWorker(QRunnable):
             highlighted_paths: set[str] = set()
             noted_paths: set[str] = set()
 
+            linked_names: dict[Path, set[str]] = {}
+
             def on_walk_error(_err) -> None:
                 """Handle walk error."""
                 return
 
+            def add_directory(directory: Path, names: set[str] | None = None) -> None:
+                """Collect the badges of a directory's files, or of `names` only."""
+                sources = (
+                    # View sidecar contributes multi-view badge state.
+                    (
+                        self.views_file_name,
+                        self._load_directory_view_sessions,
+                        self._session_has_multiple_views,
+                        multi_view_paths,
+                    ),
+                    # Highlighting sidecar contributes persistent-highlight badge state.
+                    (
+                        self.highlighting_file_name,
+                        self._load_directory_text_highlights,
+                        self._normalize_text_highlight_entries,
+                        highlighted_paths,
+                    ),
+                    (
+                        self.notes_file_name,
+                        self._load_directory_text_highlights,
+                        self._normalize_note_entries,
+                        noted_paths,
+                    ),
+                )
+                for sidecar_name, load, has_badge, paths in sources:
+                    sidecar = directory / sidecar_name
+                    if not sidecar.is_file():
+                        continue
+                    for file_name, entry in load(sidecar).items():
+                        if (names is None or file_name in names) and has_badge(entry):
+                            paths.add(str((directory / file_name).resolve()))
+
+            scanned: set[Path] = set()
             for dirpath, _dirnames, filenames in os.walk(
                 resolved_root, onerror=on_walk_error, followlinks=False
             ):
                 directory = Path(dirpath)
+                scanned.add(directory)
+                add_directory(directory)
+                for file_name in filenames:
+                    link = os.path.join(dirpath, file_name)
+                    if file_name.lower().endswith(".pdf") and os.path.islink(link):
+                        target = Path(os.path.realpath(link))
+                        linked_names.setdefault(target.parent, set()).add(target.name)
 
-                if self.views_file_name in filenames:
-                    # View sidecar contributes multi-view badge state.
-                    sessions = self._load_directory_view_sessions(
-                        directory / self.views_file_name
-                    )
-                    for file_name, session in sessions.items():
-                        if self._session_has_multiple_views(session):
-                            multi_view_paths.add(str((directory / file_name).resolve()))
-
-                if self.highlighting_file_name in filenames:
-                    # Highlighting sidecar contributes persistent-highlight badge state.
-                    highlights_by_file = self._load_directory_text_highlights(
-                        directory / self.highlighting_file_name
-                    )
-                    for file_name, entries in highlights_by_file.items():
-                        if self._normalize_text_highlight_entries(entries):
-                            highlighted_paths.add(str((directory / file_name).resolve()))
-
-                if self.notes_file_name in filenames:
-                    notes_by_file = self._load_directory_text_highlights(
-                        directory / self.notes_file_name
-                    )
-                    for file_name, entries in notes_by_file.items():
-                        if self._normalize_note_entries(entries):
-                            noted_paths.add(str((directory / file_name).resolve()))
+            # A link is the same document as its target, which keeps the sidecar
+            # entries and may lie outside the root.
+            for directory, names in linked_names.items():
+                if directory not in scanned:
+                    add_directory(directory, names)
 
             self.signals.finished.emit(
                 self.request_id,

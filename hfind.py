@@ -24,7 +24,9 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 import zipfile
 
-from mdexplore_app import search as search_query
+# The search syntax is that of the Python mdexplore, whose package is in its folder.
+sys.path.append(str(Path(__file__).resolve().parent / "mdexplore-python"))
+from mdexplore_app import search as search_query  # noqa: E402
 
 
 USAGE = """Usage:

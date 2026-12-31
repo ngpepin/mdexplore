@@ -137,7 +137,9 @@ It is designed for people who review many PDFs and need stable annotation/sessio
 ## Architecture Overview
 
 - Main GUI orchestration: `pdfexplore/app.py` (`PdfExploreWindow`).
-- Tree model/delegate: `pdfexplore/tree.py` + shared `mdexplore_app/file_tree.py`.
+- Tree model/delegate: `pdfexplore/tree.py` + shared
+  `mdexplore-python/mdexplore_app/file_tree.py`. `pdfexplore/__init__.py` finds
+  that package.
 - Background jobs: `pdfexplore/workers.py`.
 - Embedded viewer bridge: `pdfexplore/assets/viewer_bridge.js` + local `pdf.js` bundle.
 - Text caching:
@@ -465,6 +467,18 @@ General conversion rule: `MiB * 1024 * 1024`.
 page layout, and custom labels when present. Meaningful single-view state is
 stored too. Default untouched single-view sessions are omitted; a PDF without
 saved state opens at the beginning in single page-width view.
+
+### Symbolic Links
+
+A symlinked PDF is the same document as its original. Colors, views, highlights
+and notes are saved beside the original PDF, never beside the link, so a change
+made through one is there for the original and every other link to it. The tree
+shows the original's color and badges on the link, also when the original lies
+outside the opened root. `Clear in Directory` and `Clear All` clear the colors
+of linked PDFs at their originals.
+
+Colors that older versions saved beside a link are still shown until the color
+of that PDF is changed through the link.
 
 ### Sidecar Compatibility and Safety
 

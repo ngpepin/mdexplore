@@ -44,7 +44,7 @@ For repeatable builds, use the idempotent compile script from this directory:
 
 Node.js 20+ and npm are required. Each successful `--force` invocation increments the patch version in `package.json` and `package-lock.json` and produces a new versioned `.vsix` (for example, `mdext-0.1.19.vsix` after `0.1.18`). Use `--package` to regenerate the existing version without incrementing it. Unchanged inputs and intact generated outputs are detected by hashes, so repeated runs without `--force` skip unnecessary compilation. `--no-test` skips unit tests when a rebuild is needed. The script does not install the extension in VS Code; install a generated `.vsix` using **Extensions: Install from VSIX…**. For manual development, `npm test`, `npm run check`, and `npm run package` remain available.
 
-For PDF export, mdExt needs a Python runtime containing PySide6 Qt WebEngine. From the mdexplore repository root, run `./install-update.sh` once (or `./install-update.sh --check` to verify without changing anything). mdExt searches the project `.venv` automatically; `mdExt.pdfPythonPath` can point to another compatible Python executable when needed.
+For PDF export, mdExt needs a Python runtime containing PySide6 Qt WebEngine. From the mdexplore repository root, run `./mdexplore-python/install-update.sh` once (or `./mdexplore-python/install-update.sh --check` to verify without changing anything). mdExt searches the project `.venv` automatically; `mdExt.pdfPythonPath` can point to another compatible Python executable when needed.
 
 ## Commands
 
@@ -72,10 +72,10 @@ Preview HTML is sanitized before it enters the webview. The webview uses a restr
 
 ATLAS recovery in `src/atlas.js` mirrors the Python viewer's static recovery, including bounded grids, counted loops, remainder arithmetic, and `Math.floor` for the Maya numeral example. Only generated cards receive a small allowlist of layout styles; ordinary source HTML keeps the existing sanitizer. Card CSS comes from `../assets/css/preview/atlas.css` and is copied into `media/atlas.css` during builds. `test/atlas.test.js` covers all three supplied ATLAS reports, calculations, unsupported expressions, source-line preservation, and SVG sizing. This remains partial ATLAS support; rendered SVG/semantic Markdown from the updated exporter is the preferred format for new captures.
 
-From the repository root, run the actual webview/PDF regression with:
+From the folder `mdexplore-python`, run the actual webview/PDF regression with:
 
 ```bash
-MDEXPLORE_ATLAS_ARTIFACTS=/tmp/mdext-atlas-review xvfb-run -a .venv/bin/python -m unittest tests.test_mdext_atlas_preview -v
+MDEXPLORE_ATLAS_ARTIFACTS=/tmp/mdext-atlas-review PYTHONPATH=.. xvfb-run -a ../.venv/bin/python -m unittest tests.test_mdext_atlas_preview -v
 ```
 
 This uses mdExt's scripts and PDF helper with a stub for VS Code messaging. It checks printed chart pixels, selectable text, caption pagination, table counts, and restoration of the preview after exporting.

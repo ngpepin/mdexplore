@@ -1,0 +1,7 @@
+# Copies of other projects: keep every byte, and leave them out of diffs.
+mermaid/mermaid.min.js -text -diff linguist-vendored
+plantuml/plantuml.js -text -diff linguist-vendored
+plantuml/themes.js -text -diff linguist-vendored
+plantuml/emoji.js -text -diff linguist-vendored
+plantuml/openiconic.js -text -diff linguist-vendored
+plantuml/c4.min.js -text -diff linguist-vendored

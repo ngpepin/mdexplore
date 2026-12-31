@@ -20,6 +20,8 @@ coverage.xml
 
 # Build and packaging output
 build/
+/target/
+/bin/
 *.egg-info/
 .eggs/
 mdext/node_modules/
@@ -62,13 +64,13 @@ test
 mermaid-rs-renderer
 LOC.sh
 pdfexplore/vendor/pdfjs
-vendor/marktext/marktext-linux-0.18.8.deb
+mdexplore-python/vendor/marktext/marktext-linux-0.18.8.deb
 
-vendor/fastbase64/images
-vendor/fastbase64/benchmarks
-vendor/fastbase64/results
-vendor/fastbase64/tests
-vendor/fastbase64/benchmarkscript.sh
+mdexplore-python/vendor/fastbase64/images
+mdexplore-python/vendor/fastbase64/benchmarks
+mdexplore-python/vendor/fastbase64/results
+mdexplore-python/vendor/fastbase64/tests
+mdexplore-python/vendor/fastbase64/benchmarkscript.sh
 .venv-container-test
 .venv-container/
 .system-libs
