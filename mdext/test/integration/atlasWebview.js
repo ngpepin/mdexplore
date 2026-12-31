@@ -21,7 +21,7 @@ const { DiagramRenderers } = require('../../src/diagramRenderers');
   </script><style>:root{--vscode-editor-background:#1e1e1e;--vscode-editor-foreground:#ddd;--vscode-font-family:Arial;--vscode-font-size:14px}</style>`);
   const result = await renderMarkdown({
     markdown: fs.readFileSync(source, 'utf8'), documentPath: source,
-    resolveAsset: (_, value) => value, diagramRenderers: new DiagramRenderers(context, {}),
+    resolveAsset: (_, value) => value, diagramRenderers: new DiagramRenderers(context, () => ({ get: (_, value) => value })),
   });
   fs.writeFileSync(output, html);
   fs.writeFileSync(output + '.json', JSON.stringify({ ...result, type: 'render', documentKey: source, title: path.basename(source), path: source }));

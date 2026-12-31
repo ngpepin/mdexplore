@@ -9,7 +9,8 @@
   pdfexplore. Follow [mdexplore-python/AGENTS.md](mdexplore-python/AGENTS.md) and
   [pdfexplore/AGENTS.md](pdfexplore/AGENTS.md) there.
 - `mdext/` is the extension for Visual Studio Code. Its build copies files from
-  `assets/` and `MARKDOWN-FORMS.md`.
+  `assets/`, `mdexplore-rust/assets/renderers/` and `MARKDOWN-FORMS.md`. It has the
+  colors of the Rust programs; `mdext/test/manifest.test.js` compares them.
 - Shared, at the root: `assets/`, `mdexplor-icon.png`, `mdexplore.settings.json`,
   `pdfexplore.settings.json`, `MARKDOWN-FORMS.md`, `.venv/`. `pdfexplore.sh` and
   `hfind.*` are at the root, too, and need `mdexplore_app` from

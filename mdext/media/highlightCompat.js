@@ -5,11 +5,13 @@
   const PREVIEW_HIGHLIGHT_KIND_IMPORTANT = 'important';
   const PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW = 'preview_text_v2';
   const PREVIEW_HIGHLIGHT_OFFSET_SPACE_SOURCE = 'markdown_source_v1';
-  const DEFAULT_COLOR = 'rgba(102, 86, 178, 0.36)';
-  const DEFAULT_IMPORTANT_COLOR = 'rgba(225, 214, 255, 0.76)';
-  const DEFAULT_IMPORTANT_TEXT_COLOR = '#170534';
-  const DEFAULT_MARKER_COLOR = 'rgba(112, 90, 188, 0.92)';
-  const DEFAULT_IMPORTANT_MARKER_COLOR = 'rgba(154, 132, 220, 0.96)';
+  // Characters of a text kept to find it again, as in highlightStore.js.
+  const MAX_ANCHOR_LENGTH = 480;
+  const DEFAULT_COLOR = 'rgba(0, 172, 200, 0.40)';
+  const DEFAULT_IMPORTANT_COLOR = 'rgba(0, 229, 255, 0.80)';
+  const DEFAULT_IMPORTANT_TEXT_COLOR = '#042029';
+  const DEFAULT_MARKER_COLOR = 'rgba(0, 148, 173, 0.95)';
+  const DEFAULT_IMPORTANT_MARKER_COLOR = 'rgba(0, 229, 255, 0.98)';
 
   function previewRoot() {
     return document.getElementById('preview-content') || document.querySelector('main') || document.body;
@@ -83,7 +85,7 @@
       if (/\s/.test(character)) {
         continue;
       }
-      compact += character;
+      compact += compactText(character);
       map.push(index);
     }
     return { text: compact, map };
@@ -141,8 +143,30 @@
     return candidates;
   }
 
+  /** The text a piece of Markdown shows, roughly. */
+  function shownText(markdown) {
+    return normalizeSearchText(String(markdown || '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+      .replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+      .replace(/^\s{0,3}>\s*\[![^\]]+\]\s*/gm, '')
+      .replace(/^\s{0,3}>\s*/gm, '')
+      .replace(/^\s{0,3}(?:[-*+]\s+|\d+\.\s+)/gm, '')
+      .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/[`*_~]/g, '')
+      .replace(/\\([\\{}[\]()#+\-.!])/g, '$1'));
+  }
+
+  // The programs do not always turn a quotation mark the same way.
+  function compactText(value) {
+    return String(value || '').replace(/\s+/g, '').replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'");
+  }
+
   function shouldSkipTextNode(node) {
-    return !node || typeof node.nodeValue !== 'string' || countableLength(node.nodeValue) <= 0;
+    // The labels of a diagram depend on its renderer and may come late, so they
+    // are not counted, as in mdexplore-rust.
+    return !node || typeof node.nodeValue !== 'string' || countableLength(node.nodeValue) <= 0
+      || !!node.parentElement?.closest('.diagram-shell');
   }
 
   function currentSelectionText() {
@@ -678,10 +702,7 @@
       return { applied: 0, entries: 0, resolvedEntries: [] };
     }
 
-    function normalizeEntries(raw) {
-      if (!Array.isArray(raw)) {
-        return [];
-      }
+    function prepareEntries(raw) {
       const prepared = [];
       const normalizeCandidateArray = (value) => {
         if (!Array.isArray(value)) return [];
@@ -717,21 +738,27 @@
           kind,
           offsetSpace: offsetSpace === previewOffsetSpace || offsetSpace === sourceOffsetSpace ? offsetSpace : '',
           previewAnchorText: normalizeSearchText(item.anchor_text || item.anchorText || item.previewAnchorText || ''),
+          anchorStart: normalizeSearchText(item.anchor_start || item.anchorStart || ''),
           legacyAnchorText: normalizeSearchText(item.legacy_anchor_text || item.legacyAnchorText || ''),
           legacyDirectCandidates: normalizeCandidateArray(item.legacy_direct_candidates || item.legacyDirectCandidates),
           legacyContextCandidates: normalizeCandidateArray(item.legacy_context_candidates || item.legacyContextCandidates),
         });
       }
 
-      if (!prepared.length) {
-        return [];
-      }
+      return prepared;
+    }
+
+    function mergeEntries(prepared) {
       prepared.sort((left, right) => (left.start - right.start) || (left.end - right.end));
       const merged = [];
       for (const item of prepared) {
         const previous = merged[merged.length - 1];
         if (previous && item.kind === previous.kind && item.start <= previous.end) {
-          previous.end = Math.max(previous.end, item.end);
+          if (item.end > previous.end) {
+            previous.end = item.end;
+            previous.anchorStart = previous.anchorStart || previous.previewAnchorText;
+            previous.previewAnchorText = '';
+          }
           continue;
         }
         merged.push(item);
@@ -813,10 +840,17 @@
     );
 
     const nodeRecords = [];
+    const blockStarts = [];
+    let lastBlock = null;
     let logicalText = '';
     let totalLength = 0;
     while (walker.nextNode()) {
       const node = walker.currentNode;
+      const block = node.parentElement.closest('p,li,td,th,pre,div,blockquote,summary,dt,dd,h1,h2,h3,h4,h5,h6');
+      if (block !== lastBlock) {
+        blockStarts.push(totalLength);
+        lastBlock = block;
+      }
       const text = node.nodeValue || '';
       const pieces = splitTextPieces(text).map((piece) => {
         const record = { ...piece, start: totalLength, end: totalLength };
@@ -830,25 +864,104 @@
       nodeRecords.push({ node, pieces });
     }
 
+    /** Where a text is in the preview, nearest to an offset. */
+    function nearest(text, offset, compactIndex) {
+      const wanted = compactText(text);
+      let best = null;
+      for (let at = wanted ? compactIndex.text.indexOf(wanted) : -1; at >= 0; at = compactIndex.text.indexOf(wanted, at + 1)) {
+        const start = compactIndex.map[at];
+        if (!best || Math.abs(start - offset) < Math.abs(best.start - offset)) {
+          best = { start, end: compactIndex.map[at + wanted.length - 1] + 1 };
+        }
+      }
+      return best;
+    }
+
+    /** Find a highlight again whose offsets count preview text. What is saved
+     * with it is its text, only the beginning of that (`anchor_start`), or the
+     * Markdown source of the blocks it was made in. These are the rules of
+     * docexplore (`mdexplore-rust/src/anchors.rs`).
+     */
+    function placePreviewEntry(entry, compactIndex) {
+      const length = entry.end - entry.start;
+      const beginning = !entry.previewAnchorText;
+      const anchor = entry.previewAnchorText || entry.anchorStart;
+      const here = compactText(logicalText.slice(entry.start, entry.end));
+      const candidates = buildPreviewAnchorCandidates(anchor);
+      // Python cuts longer texts without a sign.
+      let cut = beginning || Array.from(anchor).length + 1 >= MAX_ANCHOR_LENGTH;
+      if (!candidates.length
+        || candidates.some((candidate) => compactText(candidate) === here)
+        || (cut && here.startsWith(compactText(anchor)))) {
+        return entry;
+      }
+      let found = null;
+      for (const candidate of candidates) {
+        found = found || nearest(candidate, entry.start, compactIndex);
+      }
+      if (!found) {
+        const shown = shownText(anchor.replace(/^(?:`{3,}|~{3,})[\w+#.-]*\s/, '').replace(/`+$/, ''));
+        // The end may be half a word or half a link.
+        const whole = cut ? shown.slice(0, Math.floor(shown.length * 3 / 4)) : shown;
+        // Marks of lists and tables on later lines are not shown; the text
+        // before them has to do.
+        const mark = shown.search(/ (?:[-*+]|\d+\.|\|.*) /);
+        for (const [text, isCut] of [[whole, cut], [mark < 0 ? '' : shown.slice(0, mark), true]]) {
+          if (!found && compactText(text).length >= 12) {
+            found = nearest(text, entry.start, compactIndex);
+            cut = isCut;
+          }
+        }
+      }
+      if (!found) {
+        return entry;
+      }
+      let { start, end } = found;
+      if (beginning) {
+        end = start + length;
+      } else if (cut) {
+        // The last block goes on after the text.
+        end = Math.max(end, blockStarts.find((offset) => offset > start) ?? totalLength);
+        if (entry.start >= start && entry.start < end) {
+          return entry;
+        }
+      } else if (Math.abs(end - start - length) > Math.max(2, length / 50)) {
+        if (length > end - start) {
+          return entry;
+        }
+        start = Math.min(Math.max(entry.start, start), end - length);
+        end = start + length;
+      }
+      if (cut && !beginning) {
+        start = Math.min(Math.max(entry.start, start), Math.max(start, end - length));
+        end = start + length;
+      }
+      end = Math.min(end, totalLength);
+      const text = normalizeSearchText(logicalText.slice(start, end));
+      const long = Array.from(text).length > MAX_ANCHOR_LENGTH;
+      return {
+        ...entry,
+        start,
+        end,
+        offsetSpace: previewOffsetSpace,
+        previewAnchorText: long ? '' : text,
+        anchorStart: long ? Array.from(text).slice(0, MAX_ANCHOR_LENGTH).join('').trim() : '',
+      };
+    }
+
     function resolveLegacyEntry(entry, compactIndex) {
       if (!entry || typeof entry !== 'object') {
         return entry;
       }
-      const candidateGroups = [];
-      if (entry.offsetSpace === previewOffsetSpace) {
-        const previewCandidates = buildPreviewAnchorCandidates(entry.previewAnchorText);
-        if (!previewCandidates.length) {
-          return entry;
-        }
-        candidateGroups.push(previewCandidates);
-      } else {
-        candidateGroups.push(Array.isArray(entry.legacyDirectCandidates) ? entry.legacyDirectCandidates : []);
-        candidateGroups.push(
-          Array.isArray(entry.legacyContextCandidates) && entry.legacyContextCandidates.length
-            ? entry.legacyContextCandidates
-            : buildAnchorCandidates(entry.legacyAnchorText),
-        );
+      if (entry.offsetSpace === previewOffsetSpace || (entry.anchorStart && entry.offsetSpace !== sourceOffsetSpace)) {
+        return placePreviewEntry(entry, compactIndex);
       }
+      const candidateGroups = [
+        Array.isArray(entry.legacyDirectCandidates) ? entry.legacyDirectCandidates : [],
+        Array.isArray(entry.legacyContextCandidates) && entry.legacyContextCandidates.length
+          ? entry.legacyContextCandidates
+          : buildAnchorCandidates(entry.legacyAnchorText),
+      ];
 
       const compactCurrentText = String(logicalText.slice(entry.start, entry.end) || '').replace(/\s+/g, '');
       const currentOffsetsAlreadyMatch = entry.offsetSpace !== sourceOffsetSpace
@@ -914,7 +1027,7 @@
     }
 
     const compactIndex = buildCompactSearchIndex(logicalText);
-    const resolvedEntries = normalizeEntries(incoming.map((entry) => resolveLegacyEntry(entry, compactIndex)));
+    const resolvedEntries = mergeEntries(prepareEntries(incoming).map((entry) => resolveLegacyEntry(entry, compactIndex)));
     window.__mdexplorePersistentHighlights = resolvedEntries;
 
     if (!resolvedEntries.length) {
@@ -1013,6 +1126,7 @@
         end: entry.end,
         kind: entry.kind,
         anchor_text: entry.previewAnchorText || '',
+        ...(entry.anchorStart ? { anchor_start: entry.anchorStart } : {}),
         offset_space: entry.offsetSpace === sourceOffsetSpace ? sourceOffsetSpace : previewOffsetSpace,
       })),
     };

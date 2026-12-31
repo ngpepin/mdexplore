@@ -12,6 +12,8 @@ use std::{ops::Range, sync::LazyLock};
 pub struct Saved<'a> {
     pub range: Range<usize>,
     pub anchor: Option<&'a str>,
+    /// The anchor is the exact beginning of the range, which is longer.
+    pub beginning: bool,
     pub space: Option<OffsetSpace>,
 }
 
@@ -245,7 +247,7 @@ impl Index {
             let mut candidates = Vec::new();
             let anchor = saved.anchor.unwrap_or_default();
             // A longer text was cut when it was saved, perhaps before a space.
-            let cut = anchor.chars().count() + 1 >= MAX_ANCHOR;
+            let cut = saved.beginning || anchor.chars().count() + 1 >= MAX_ANCHOR;
             if cut && here.starts_with(&compact(anchor)) {
                 return (saved.range.clone(), true);
             }
@@ -256,7 +258,13 @@ impl Index {
             }
             let found = self.find(&candidates, 3, &saved.range).map(|found| (found, cut));
             let found = found.or_else(|| self.find_source(anchor, cut, &saved.range));
-            let found = found.and_then(|(text, cut)| self.settle(text, cut, &saved.range));
+            let found = found.and_then(|(text, cut)| {
+                if saved.beginning {
+                    // It starts where its beginning is, not where it was in the block.
+                    return Some(text.start..(text.start + saved.range.len()).min(self.units.len()));
+                }
+                self.settle(text, cut, &saved.range)
+            });
             return found.map_or((saved.range.clone(), false), |range| (range, true));
         }
         let [direct, context] = source_candidates(source, &saved.range);
@@ -273,7 +281,7 @@ mod tests {
     use super::*;
 
     fn saved(range: Range<usize>, anchor: Option<&str>, space: Option<OffsetSpace>) -> Saved<'_> {
-        Saved { range, anchor, space }
+        Saved { range, anchor, beginning: false, space }
     }
 
     #[test]

@@ -154,7 +154,8 @@
             return NodeFilter.FILTER_REJECT;
           }
           const parent = node.parentElement;
-          if (!parent || skipTags.has(parent.tagName) || parent.closest(markSelector)) {
+          // A mark inside a drawing would hide the word, and diagrams come late.
+          if (!parent || skipTags.has(parent.tagName) || parent.closest(markSelector) || parent.closest('.diagram-shell')) {
             return NodeFilter.FILTER_REJECT;
           }
           return NodeFilter.FILTER_ACCEPT;

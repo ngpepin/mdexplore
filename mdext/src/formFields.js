@@ -104,7 +104,7 @@ function finishForms(body, forms) {
     const data = `data-mdform-id="${f.id}" data-mdform-kind="${f.kind}" data-mdform-value="${escapeHtml(String(f.value))}" data-mdform-placeholder="${escapeHtml(f.placeholder)}"`;
     const emptyClass = f.value ? "" : " mdform-empty";
     const control = f.kind === "check" ? `<label class="mdform-region"><input type="checkbox" ${data} ${f.value ? "checked" : ""}> ${escapeHtml(f.label)}</label>` : `<button type="button" class="mdform-region mdform-${f.kind}${emptyClass}" ${data} aria-label="Edit ${f.id}">${escapeHtml(f.value || f.placeholder)}</button>`;
-    body = body.replace(f.token, control);
+    body = body.replace(f.token, () => control);
   }
   return body;
 }

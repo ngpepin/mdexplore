@@ -510,6 +510,111 @@ var require_dilSvg = __commonJS({
   }
 });
 
+// src/plantUml.js
+var require_plantUml = __commonJS({
+  "src/plantUml.js"(exports2, module2) {
+    "use strict";
+    var { Worker } = require("node:worker_threads");
+    var PATIENCE_MS = 6e4;
+    var IDLE_MS = 9e4;
+    var C4_ADDRESS = /^([ \t]*)!include\w*[ \t]+https?:\/\/\S+\/C4-PlantUML\/\S*?(C4(?:_\w+)?)\.puml[ \t]*$/gm;
+    function preparePlantUml(source) {
+      const text = String(source ?? "").replaceAll("\r\n", "\n").trim().replace(C4_ADDRESS, "$1!include <C4/$2>");
+      return /^@start\w+/im.test(text) ? text : `@startuml
+${text}
+@enduml`;
+    }
+    function plantUmlError(svg) {
+      if (!svg.includes(">PlantUML version ") || !svg.includes(">[From ")) {
+        return "";
+      }
+      const texts = [...svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)];
+      const plain = (text) => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&amp;", "&").trim();
+      if (!texts[0]?.[2].startsWith("PlantUML version ") || !texts[1]?.[2].startsWith("[From ")) {
+        return "";
+      }
+      const line = /\(line (\d+)/.exec(texts[1][2])?.[1];
+      const reason = plain(texts.filter(([, tag]) => /\sfill="#FF0000"/i.test(tag)).pop()?.[2] || "").split("(Assumed diagram type")[0].trim();
+      return reason && (line ? `${reason} (line ${line})` : reason);
+    }
+    var PlantUml = class {
+      constructor(script, renderers, patience = PATIENCE_MS) {
+        Object.assign(this, { script, renderers, patience });
+        this.worker = null;
+        this.answer = null;
+        this.last = Promise.resolve();
+      }
+      /** `{ svg, error }`; one of them is empty. */
+      draw(code) {
+        const drawn = this.last.then(() => this.ask(code));
+        this.last = drawn;
+        return drawn;
+      }
+      ask(code) {
+        clearTimeout(this.idle);
+        return new Promise((resolve) => {
+          const finish = (result) => {
+            clearTimeout(timer);
+            this.answer = null;
+            this.worker?.unref();
+            this.idle = setTimeout(() => this.stop(), IDLE_MS);
+            this.idle.unref?.();
+            resolve(result);
+          };
+          const giveUp = (error) => {
+            this.stop();
+            finish({ svg: "", error });
+          };
+          const timer = setTimeout(() => giveUp(`PlantUML did not finish within ${this.patience / 1e3} seconds.`), this.patience);
+          this.answer = ({ svg, error, fatal }) => {
+            const mistake = error || plantUmlError(svg);
+            if (fatal) {
+              giveUp(mistake);
+            } else {
+              finish(mistake ? { svg: "", error: mistake } : { svg, error: "" });
+            }
+          };
+          try {
+            this.worker ||= this.start();
+            this.worker.ref();
+            this.worker.postMessage(code);
+          } catch (error) {
+            giveUp(String(error?.message || error));
+          }
+        });
+      }
+      start() {
+        const worker = new Worker(this.script, {
+          workerData: { renderers: this.renderers },
+          // The layout engine calls itself often.
+          resourceLimits: { stackSizeMb: 32, maxOldGenerationSizeMb: 1024 }
+        });
+        const say = (result) => {
+          if (worker === this.worker) {
+            this.answer?.(result);
+          }
+        };
+        worker.on("message", say);
+        worker.on("error", (error) => say({ error: `PlantUML: ${error?.message || error}`, fatal: true }));
+        worker.on("exit", () => {
+          say({ error: "PlantUML stopped unexpectedly.", fatal: true });
+          if (worker === this.worker) {
+            this.worker = null;
+          }
+        });
+        return worker;
+      }
+      stop() {
+        clearTimeout(this.idle);
+        const { worker } = this;
+        this.worker = null;
+        worker?.terminate();
+      }
+    };
+    module2.exports = { PlantUml, preparePlantUml, plantUmlError };
+  }
+});
+
 // src/diagramRenderers.js
 var require_diagramRenderers = __commonJS({
   "src/diagramRenderers.js"(exports2, module2) {
@@ -520,8 +625,9 @@ var require_diagramRenderers = __commonJS({
     var fsp = require("node:fs/promises");
     var os = require("node:os");
     var path = require("node:path");
-    var { execFile, spawn } = require("node:child_process");
+    var { execFile } = require("node:child_process");
     var { promisify } = require("node:util");
+    var { PlantUml, preparePlantUml } = require_plantUml();
     var { sha1 } = require_utils();
     var execFileAsync = promisify(execFile);
     function normalizeEmbeddedSvgSource(source) {
@@ -574,89 +680,36 @@ var require_diagramRenderers = __commonJS({
       const themed = /\bcurrentColor\b/i.test(cleaned) && !/^<svg\b[^>]*\scolor\s*=/i.test(cleaned) ? cleaned.replace(/(<svg\b[^>]*>)/i, "$1<style>:root{color:#111827}@media (prefers-color-scheme:dark){:root{color:#f8fafc}}</style>") : cleaned;
       return { svg: themed, error: "" };
     }
-    function runProcessWithInput(command, args, input, options = {}) {
-      return new Promise((resolve, reject) => {
-        const child = spawn(command, args, {
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true
-        });
-        const stdout = [];
-        const stderr = [];
-        let settled = false;
-        const timeoutMs = Math.max(1e3, Number(options.timeout) || 25e3);
-        const maxBuffer = Math.max(1024, Number(options.maxBuffer) || 16 * 1024 * 1024);
-        let capturedBytes = 0;
-        const finish = (error, result) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          if (error) {
-            reject(error);
-          } else {
-            resolve(result);
-          }
-        };
-        const append = (target, chunk) => {
-          capturedBytes += chunk.length;
-          if (capturedBytes > maxBuffer) {
-            child.kill("SIGKILL");
-            finish(new Error(`Process output exceeded ${maxBuffer} bytes.`));
-            return;
-          }
-          target.push(chunk);
-        };
-        child.stdout.on("data", (chunk) => append(stdout, chunk));
-        child.stderr.on("data", (chunk) => append(stderr, chunk));
-        child.once("error", (error) => finish(error));
-        child.once("close", (code, signal) => {
-          const result = {
-            code: Number(code ?? -1),
-            signal: signal || "",
-            stdout: Buffer.concat(stdout).toString("utf8"),
-            stderr: Buffer.concat(stderr).toString("utf8")
-          };
-          if (code === 0) {
-            finish(null, result);
-          } else {
-            const error = new Error(
-              result.stderr.trim() || result.stdout.trim() || `${command} exited with code ${code}`
-            );
-            Object.assign(error, result);
-            finish(error);
-          }
-        });
-        const timer = setTimeout(() => {
-          child.kill("SIGKILL");
-          finish(new Error(`${command} timed out after ${timeoutMs} ms.`));
-        }, timeoutMs);
-        child.stdin.once("error", (error) => finish(error));
-        child.stdin.end(Buffer.from(String(input ?? ""), "utf8"));
-      });
-    }
-    var RUST_THEME = {
+    var MMDR_TIMEOUT_MS = 1e4;
+    var MMDR_COLORS = [
+      "background",
+      "primaryColor",
+      "primaryBorderColor",
+      "primaryTextColor",
+      "secondaryColor",
+      "tertiaryColor",
+      "lineColor",
+      "edgeLabelBackground",
+      "clusterBkg",
+      "clusterBorder",
+      "actorBkg",
+      "actorBorder",
+      "actorLine",
+      "noteBkg",
+      "noteBorderColor",
+      "textColor"
+    ];
+    var MMDR_THEMES = Object.fromEntries(Object.entries({
+      dark: "191919 1e293b 93c5fd e5e7eb 172554 191919 d1d5db 191919 1f2937 94a3b8 1e293b 93c5fd d1d5db 1f2937 93c5fd e5e7eb",
+      light: "f9fafb ffffff 1f2937 111827 f1f5f9 e2e8f0 1f2937 f9fafb f1f5f9 334155 ffffff 1f2937 1f2937 eef2ff 334155 111827",
+      print: "ffffff f3f4f6 4b5563 111827 e5e7eb f9fafb 374151 ffffff f9fafb 9ca3af f3f4f6 4b5563 6b7280 f3f4f6 6b7280 111827"
+    }).map(([name, colors]) => [name, {
       theme: "base",
       themeVariables: {
-        background: "#0f172a",
-        primaryColor: "#1e293b",
-        primaryBorderColor: "#93c5fd",
-        primaryTextColor: "#e5e7eb",
-        secondaryColor: "#172554",
-        tertiaryColor: "#111827",
-        lineColor: "#d1d5db",
-        textColor: "#e5e7eb",
-        edgeLabelBackground: "#0f172a",
-        clusterBkg: "#1f2937",
-        clusterBorder: "#94a3b8",
-        actorBkg: "#1e293b",
-        actorBorder: "#93c5fd",
-        actorLine: "#d1d5db",
-        noteBkg: "#1f2937",
-        noteBorderColor: "#93c5fd",
+        ...Object.fromEntries(colors.split(" ").map((color, index) => [MMDR_COLORS[index], `#${color}`])),
         fontFamily: "Noto Sans, DejaVu Sans, sans-serif"
       }
-    };
+    }]));
     var DiagramRenderers2 = class {
       constructor(context, getConfiguration) {
         this.context = context;
@@ -665,7 +718,10 @@ var require_diagramRenderers = __commonJS({
         this.plantUmlCache = /* @__PURE__ */ new Map();
         this.embeddedSvgCache = /* @__PURE__ */ new Map();
         this.mmdrPath = context.asAbsolutePath(path.join("bin", "linux-x64", "mmdr"));
-        this.plantUmlJar = context.asAbsolutePath(path.join("vendor", "plantuml", "plantuml.jar"));
+        this.plantUml = new PlantUml(
+          context.asAbsolutePath(path.join("dist", "plantUmlWorker.js")),
+          context.asAbsolutePath(path.join("vendor", "renderers"))
+        );
         this.ensureExecutable();
       }
       ensureExecutable() {
@@ -677,24 +733,25 @@ var require_diagramRenderers = __commonJS({
         } catch {
         }
       }
-      async renderMermaid(source) {
-        const configured = this.getConfiguration().get("mermaidBackend", "rust");
-        if (configured !== "rust") {
-          return { renderer: "javascript", svg: "", error: "" };
-        }
-        if (process.platform !== "linux" || process.arch !== "x64" || !fs.existsSync(this.mmdrPath)) {
-          return {
-            renderer: "javascript",
-            svg: "",
-            error: "Bundled mmdr is available only on Linux x64; using Mermaid JavaScript."
-          };
-        }
+      /** The program that draws Mermaid diagrams, and whether there is a choice.
+       * The official Mermaid runs in the page of the preview.
+       */
+      mermaidChoice() {
+        const choice = process.platform === "linux" && process.arch === "x64" && fs.existsSync(this.mmdrPath);
+        const wanted = this.getConfiguration().get("mermaidBackend", "javascript");
+        return { renderer: choice && wanted === "rust" ? "rust" : "javascript", choice };
+      }
+      /** `{ svg, error }` for a `dark`, `light` or `print` page. */
+      async renderWithMmdr(source, theme) {
         const normalized = String(source ?? "").replaceAll("\r\n", "\n").trim();
-        const cacheKey = sha1(`${JSON.stringify(RUST_THEME)}
-${normalized}`);
+        return this.runMmdr(normalized, MMDR_THEMES[theme] || MMDR_THEMES.dark);
+      }
+      async runMmdr(source, theme) {
+        const cacheKey = sha1(`${JSON.stringify(theme)}
+${source}`);
         const cached = this.mermaidCache.get(cacheKey);
         if (cached) {
-          return { renderer: "rust", svg: cached, error: "" };
+          return cached;
         }
         let tempDir = "";
         try {
@@ -703,34 +760,41 @@ ${normalized}`);
           const output = path.join(tempDir, "diagram.svg");
           const config = path.join(tempDir, "config.json");
           await Promise.all([
-            fsp.writeFile(input, normalized, "utf8"),
-            fsp.writeFile(config, JSON.stringify(RUST_THEME), "utf8")
+            fsp.writeFile(input, source, "utf8"),
+            fsp.writeFile(config, JSON.stringify(theme), "utf8")
           ]);
           const candidates = [
             ["-i", input, "-o", output, "-e", "svg", "-c", config],
             ["-i", input, "-o", output, "-e", "svg"],
             [input, output, "--output-format", "svg"]
           ];
-          let lastError = "";
+          let firstError = "";
           for (const args of candidates) {
             try {
               await execFileAsync(this.mmdrPath, args, {
-                timeout: 2e4,
+                timeout: MMDR_TIMEOUT_MS,
                 maxBuffer: 8 * 1024 * 1024
               });
               const svg = (await fsp.readFile(output, "utf8")).trim();
               if (svg.toLowerCase().includes("<svg")) {
-                this.mermaidCache.set(cacheKey, svg);
-                return { renderer: "rust", svg, error: "" };
+                const result = { svg, error: "" };
+                this.mermaidCache.set(cacheKey, result);
+                return result;
               }
-              lastError = "mmdr completed without producing SVG output.";
+              firstError ||= "mmdr completed without producing SVG output.";
             } catch (error) {
-              lastError = String(error?.stderr || error?.message || error);
+              if (error?.killed) {
+                firstError = `mmdr did not finish within ${MMDR_TIMEOUT_MS / 1e3} seconds.`;
+                break;
+              }
+              firstError ||= String(error?.stderr || error?.message || error).trim();
             }
           }
-          return { renderer: "javascript", svg: "", error: lastError };
+          const failure = { svg: "", error: firstError };
+          this.mermaidCache.set(cacheKey, failure);
+          return failure;
         } catch (error) {
-          return { renderer: "javascript", svg: "", error: String(error?.message || error) };
+          return { svg: "", error: String(error?.message || error) };
         } finally {
           if (tempDir) {
             await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => void 0);
@@ -756,47 +820,18 @@ ${normalized}`);
         if (!this.getConfiguration().get("plantUml.enabled", true)) {
           return { svg: "", error: "PlantUML rendering is disabled in mdExt settings." };
         }
-        if (!fs.existsSync(this.plantUmlJar)) {
-          return { svg: "", error: "The bundled PlantUML jar is unavailable." };
-        }
-        const normalized = this.preparePlantUml(source);
+        const normalized = preparePlantUml(source);
         const cacheKey = sha1(normalized);
-        const cached = this.plantUmlCache.get(cacheKey);
-        if (cached) {
-          return { svg: cached, error: "" };
+        if (!this.plantUmlCache.has(cacheKey)) {
+          this.plantUmlCache.set(cacheKey, this.plantUml.draw(normalized));
         }
-        try {
-          const { stdout, stderr } = await runProcessWithInput(
-            "java",
-            ["-Djava.awt.headless=true", "-jar", this.plantUmlJar, "-pipe", "-tsvg", "-charset", "UTF-8"],
-            normalized,
-            {
-              timeout: 25e3,
-              maxBuffer: 16 * 1024 * 1024
-            }
-          );
-          const svg = String(stdout ?? "").trim();
-          if (!svg.toLowerCase().includes("<svg")) {
-            return { svg: "", error: String(stderr || "PlantUML did not produce SVG output.") };
-          }
-          this.plantUmlCache.set(cacheKey, svg);
-          return { svg, error: "" };
-        } catch (error) {
-          return { svg: "", error: String(error?.stderr || error?.message || error) };
-        }
+        return this.plantUmlCache.get(cacheKey);
       }
-      preparePlantUml(source) {
-        const text = String(source ?? "").trim();
-        if (/^@start\w+/i.test(text)) {
-          return text;
-        }
-        return `@startuml
-${text}
-@enduml
-`;
+      dispose() {
+        this.plantUml.stop();
       }
     };
-    module2.exports = { DiagramRenderers: DiagramRenderers2, sanitizeEmbeddedSvg };
+    module2.exports = { DiagramRenderers: DiagramRenderers2, sanitizeEmbeddedSvg, MMDR_THEMES };
   }
 });
 
@@ -1026,7 +1061,7 @@ var require_formFields = __commonJS({
         const data = `data-mdform-id="${f.id}" data-mdform-kind="${f.kind}" data-mdform-value="${escapeHtml(String(f.value))}" data-mdform-placeholder="${escapeHtml(f.placeholder)}"`;
         const emptyClass = f.value ? "" : " mdform-empty";
         const control = f.kind === "check" ? `<label class="mdform-region"><input type="checkbox" ${data} ${f.value ? "checked" : ""}> ${escapeHtml(f.label)}</label>` : `<button type="button" class="mdform-region mdform-${f.kind}${emptyClass}" ${data} aria-label="Edit ${f.id}">${escapeHtml(f.value || f.placeholder)}</button>`;
-        body = body.replace(f.token, control);
+        body = body.replace(f.token, () => control);
       }
       return body;
     }
@@ -1249,9 +1284,13 @@ var require_searchQuery = __commonJS({
 var require_highlightStore = __commonJS({
   "src/highlightStore.js"(exports2, module2) {
     "use strict";
+    var { spawn } = require("node:child_process");
+    var fs = require("node:fs");
     var fsp = require("node:fs/promises");
     var path = require("node:path");
     var HIGHLIGHTING_FILE_NAME = ".mdexplore-highlighting.json";
+    var MAX_ANCHOR_LENGTH = 480;
+    var LOCK_TIMEOUT_MS = 5e3;
     var PREVIEW_HIGHLIGHT_KIND_NORMAL = "normal";
     var PREVIEW_HIGHLIGHT_KIND_IMPORTANT = "important";
     var PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW = "preview_text_v2";
@@ -1267,7 +1306,19 @@ var require_highlightStore = __commonJS({
     }
     function normalizeAnchorText(value) {
       const text = String(value || "").replace(/\s+/g, " ").trim();
-      return text.length >= 3 ? text.slice(0, 480) : "";
+      return text.length >= 3 ? text.slice(0, MAX_ANCHOR_LENGTH) : "";
+    }
+    function anchorFields(text, isStart = false) {
+      const anchor = normalizeAnchorText(text);
+      if (!anchor) {
+        return {};
+      }
+      const cut = String(text).replace(/\s+/g, " ").trim().length > anchor.length;
+      return isStart || cut ? { anchor_start: anchor } : { anchor_text: anchor };
+    }
+    function entryAnchorFields(entry) {
+      const text = normalizeAnchorText(entry.anchor_text);
+      return text ? { anchor_text: text } : anchorFields(entry.anchor_start, true);
     }
     function newHighlightId() {
       const token = nextHighlightIdToken;
@@ -1279,14 +1330,24 @@ var require_highlightStore = __commonJS({
       if (!rawPath) {
         return null;
       }
-      const fileName = path.basename(rawPath);
+      const realPath = canonicalPath(rawPath);
+      const fileName = path.basename(realPath);
       if (!fileName) {
         return null;
       }
-      return {
-        directory: path.resolve(path.dirname(rawPath)),
-        fileName
-      };
+      return { directory: path.dirname(realPath), fileName };
+    }
+    function canonicalPath(documentPath) {
+      const absolute = path.resolve(String(documentPath || ""));
+      try {
+        return fs.realpathSync(absolute);
+      } catch {
+        try {
+          return path.join(fs.realpathSync(path.dirname(absolute)), path.basename(absolute));
+        } catch {
+          return absolute;
+        }
+      }
     }
     function highlightingFilePath(documentPath) {
       const resolved = pathDirectoryAndName(documentPath);
@@ -1317,12 +1378,9 @@ var require_highlightStore = __commonJS({
           id: rawId,
           start,
           end,
-          kind: normalizeHighlightKind(item.kind)
+          kind: normalizeHighlightKind(item.kind),
+          ...entryAnchorFields({ ...item, start, end })
         };
-        const anchorText = normalizeAnchorText(item.anchor_text);
-        if (anchorText) {
-          entry.anchor_text = anchorText;
-        }
         const offsetSpace = typeof item.offset_space === "string" ? item.offset_space.trim().toLowerCase() : "";
         if (offsetSpace === PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW || offsetSpace === PREVIEW_HIGHLIGHT_OFFSET_SPACE_SOURCE) {
           entry.offset_space = offsetSpace;
@@ -1349,8 +1407,14 @@ var require_highlightStore = __commonJS({
           continue;
         }
         if (previous.kind === entry.kind && entry.start <= previous.end) {
-          previous.start = Math.min(previous.start, entry.start);
-          previous.end = Math.max(previous.end, entry.end);
+          if (entry.end > previous.end) {
+            previous.end = entry.end;
+            previous.anchor_start ??= previous.anchor_text;
+            delete previous.anchor_text;
+            if (!previous.anchor_start) {
+              delete previous.anchor_start;
+            }
+          }
           continue;
         }
         merged.push(entry);
@@ -1443,66 +1507,135 @@ var require_highlightStore = __commonJS({
         await fsp.unlink(temporaryPath).catch(() => void 0);
       }
     }
-    async function saveHighlightEntries(documentPath, entries) {
+    function acquireSidecarLock(filePath) {
+      return new Promise((resolve, reject) => {
+        const holder = spawn("flock", ["-x", `${filePath}.lock`, "sh", "-c", "echo locked; exec cat >/dev/null"], {
+          stdio: ["pipe", "pipe", "ignore"]
+        });
+        const release = () => holder.stdin.end();
+        const timer = setTimeout(() => {
+          holder.kill();
+          reject(new Error("Another program is saving highlights in this folder."));
+        }, LOCK_TIMEOUT_MS);
+        holder.stdin.on("error", () => void 0);
+        holder.once("error", (error) => {
+          clearTimeout(timer);
+          if (error.code === "ENOENT") {
+            resolve(() => void 0);
+          } else {
+            reject(error);
+          }
+        });
+        holder.stdout.once("data", () => {
+          clearTimeout(timer);
+          resolve(release);
+        });
+        holder.once("exit", () => {
+          clearTimeout(timer);
+          reject(new Error(`Unable to acquire sidecar lock: ${filePath}.lock`));
+        });
+      });
+    }
+    var lastSave = Promise.resolve();
+    function withSidecarLock(filePath, work) {
+      const save = lastSave.then(async () => {
+        const release = await acquireSidecarLock(filePath);
+        try {
+          return await work();
+        } finally {
+          release();
+        }
+      });
+      lastSave = save.catch(() => void 0);
+      return save;
+    }
+    function comparePlain(left, right) {
+      if (left === right) {
+        return 0;
+      }
+      return left < right ? -1 : 1;
+    }
+    function sidecarText(files) {
+      const sorted = (value) => {
+        if (Array.isArray(value)) {
+          return value.map(sorted);
+        }
+        if (!value || typeof value !== "object") {
+          return value;
+        }
+        return Object.fromEntries(Object.keys(value).sort(comparePlain).map((key) => [key, sorted(value[key])]));
+      };
+      const text = JSON.stringify(sorted({ files }), null, 2);
+      return `${text.replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)}
+`;
+    }
+    async function updateHighlightEntries(documentPath, change) {
       const resolved = pathDirectoryAndName(documentPath);
       if (!resolved) {
         return [];
       }
-      const normalized = cloneEntries(entries);
       const filePath = path.join(resolved.directory, HIGHLIGHTING_FILE_NAME);
-      const payload = await readSidecarPayload(filePath);
-      const files = payloadFilesMap(payload);
-      const nextFiles = {};
-      for (const [rawName, rawEntries] of Object.entries(files)) {
-        const rawBaseName = path.basename(String(rawName || ""));
-        if (!rawBaseName || rawBaseName === resolved.fileName) {
-          continue;
+      return withSidecarLock(filePath, async () => {
+        const files = payloadFilesMap(await readSidecarPayload(filePath));
+        const nextFiles = {};
+        let rawEntries = [];
+        for (const [rawName, value] of Object.entries(files)) {
+          if (path.basename(String(rawName || "")) === resolved.fileName) {
+            rawEntries = Array.isArray(value) ? value : [];
+          } else if (rawName) {
+            nextFiles[rawName] = value;
+          }
         }
-        const normalizedEntries = normalizeHighlightEntries(rawEntries);
-        if (normalizedEntries.length) {
-          nextFiles[rawBaseName] = normalizedEntries;
+        const saved = normalizeHighlightEntries(rawEntries);
+        const next = cloneEntries(change(tagLegacyUntypedEntries(rawEntries, saved)));
+        if (next.length ? JSON.stringify(next) === JSON.stringify(rawEntries) : !rawEntries.length) {
+          return next;
         }
-      }
-      if (normalized.length) {
-        nextFiles[resolved.fileName] = normalized;
-      }
-      const orderedFiles = Object.fromEntries(
-        Object.keys(nextFiles).sort((left, right) => left.localeCompare(right)).map((fileName) => [fileName, nextFiles[fileName]])
-      );
-      if (!Object.keys(orderedFiles).length) {
-        await fsp.unlink(filePath).catch(() => void 0);
-        return [];
-      }
-      await atomicWriteText(
-        filePath,
-        `${JSON.stringify({ files: orderedFiles }, null, 2)}
-`
-      );
-      return normalized;
+        if (next.length) {
+          nextFiles[resolved.fileName] = next;
+        }
+        if (Object.keys(nextFiles).length) {
+          await atomicWriteText(filePath, sidecarText(nextFiles));
+        } else {
+          await fsp.rm(filePath, { force: true });
+        }
+        return next;
+      });
+    }
+    async function saveHighlightEntries(documentPath, entries) {
+      return updateHighlightEntries(documentPath, () => entries);
+    }
+    function moveHighlightEntries(entries, resolvedEntries) {
+      const found = new Map(normalizeHighlightEntries(resolvedEntries).map((entry) => [entry.id, entry]));
+      return entries.map((entry) => {
+        const moved = found.get(entry.id);
+        if (!moved || moved.start === entry.start && moved.end === entry.end && moved.offset_space === entry.offset_space) {
+          return entry;
+        }
+        const { anchor_text: _text, anchor_start: _start, legacy_offset_untyped: _untyped, ...rest } = entry;
+        return { ...rest, start: moved.start, end: moved.end, offset_space: moved.offset_space, ...entryAnchorFields(moved) };
+      });
     }
     function replaceHighlightRange(entries, start, end, kind, anchorText = "") {
       const safeStart = Math.max(0, Math.floor(Number(start) || 0));
       const safeEnd = Math.max(safeStart + 1, Math.floor(Number(end) || 0));
       const normalizedKind = normalizeHighlightKind(kind);
-      const normalizedAnchorText = normalizeAnchorText(anchorText);
       const existingEntries = cloneEntries(entries);
       const updated = [];
       for (const entry of existingEntries) {
         const entryStart = entry.start;
         const entryEnd = entry.end;
         const entryKind = normalizeHighlightKind(entry.kind);
-        const entryAnchorText = normalizeAnchorText(entry.anchor_text);
+        const entryAnchor = entryAnchorFields(entry);
         if (entryEnd <= safeStart || entryStart >= safeEnd) {
           const preserved = {
             id: entry.id || newHighlightId(),
             start: entryStart,
             end: entryEnd,
             kind: entryKind,
-            offset_space: typeof entry.offset_space === "string" && entry.offset_space.trim() ? entry.offset_space.trim().toLowerCase() : PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW
+            offset_space: typeof entry.offset_space === "string" && entry.offset_space.trim() ? entry.offset_space.trim().toLowerCase() : PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW,
+            ...entryAnchor
           };
-          if (entryAnchorText) {
-            preserved.anchor_text = entryAnchorText;
-          }
           updated.push(preserved);
           continue;
         }
@@ -1514,9 +1647,6 @@ var require_highlightStore = __commonJS({
             kind: entryKind,
             offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW
           };
-          if (entryAnchorText) {
-            leftEntry.anchor_text = entryAnchorText;
-          }
           updated.push(leftEntry);
         }
         if (entryEnd > safeEnd) {
@@ -1527,9 +1657,6 @@ var require_highlightStore = __commonJS({
             kind: entryKind,
             offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW
           };
-          if (entryAnchorText) {
-            rightEntry.anchor_text = entryAnchorText;
-          }
           updated.push(rightEntry);
         }
       }
@@ -1538,11 +1665,9 @@ var require_highlightStore = __commonJS({
         start: safeStart,
         end: safeEnd,
         kind: normalizedKind,
-        offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW
+        offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW,
+        ...anchorFields(anchorText)
       };
-      if (normalizedAnchorText) {
-        nextEntry.anchor_text = normalizedAnchorText;
-      }
       updated.push(nextEntry);
       return normalizeHighlightEntries(updated);
     }
@@ -1560,9 +1685,12 @@ var require_highlightStore = __commonJS({
       normalizeHighlightKind,
       normalizeHighlightEntries,
       pathDirectoryAndName,
+      canonicalPath,
       highlightingFilePath,
       loadHighlightEntries,
       saveHighlightEntries,
+      updateHighlightEntries,
+      moveHighlightEntries,
       replaceHighlightRange,
       newHighlightId
     };
@@ -59028,6 +59156,57 @@ var require_lib2 = __commonJS({
   }
 });
 
+// src/codeLanguage.js
+var require_codeLanguage = __commonJS({
+  "src/codeLanguage.js"(exports2, module2) {
+    "use strict";
+    var STRONG = [
+      /^\s*(?:def|class|async\s+def|from\s+\S+\s+import|import\s+\S+)/m,
+      /^\s*(?:const|let|var|function|export|interface|type)\b/m,
+      /^\s*(?:package\s+main|func\s+\w+|fn\s+\w+|use\s+std::)/m,
+      /^\s*(?:public|private|protected|static)\s+(?:class|void|int|string|bool)\b/m,
+      /^\s*#\s*include\s*[<"]/m,
+      /^\s*(?:select\b.+\bfrom\b|insert\s+into\b|update\b.+\bset\b|create\s+table\b)/mi,
+      /^\s*#!\s*\/.*(?:python|bash|sh|zsh|ruby|perl|node)\b/m
+    ];
+    var WEAK = [
+      [/=>|::|:=|===|!==|\b(?:None|True|False|null|true|false)\b/, 2],
+      [/^\s*(?:if|for|while|switch|catch)\s*\([^\n]*\)/m, 2],
+      [/[;{}]\s*(?:\/\/.*)?$/m, 2],
+      [/^\s*<\/?[A-Za-z][^>]*>\s*$/m, 2],
+      [/^\s*[A-Za-z_$][\w$]*\s*=\s*[^=]/m, 1]
+    ];
+    var DETECT = [
+      ["python", /^\s*(?:def|class|async\s+def|from\s+\S+\s+import|import\s+\S+)\b/m],
+      ["bash", /^(?:\s*#!\s*\/.*(?:bash|sh|zsh)\b|\s*(?:for|while)\b.*;\s*do\s*$|\s*(?:fi|done)\s*$)/m],
+      ["javascript", /^\s*(?:const|let|var|function|export)\b|=>|\bconsole\.log\s*\(/m],
+      ["typescript", /^\s*(?:interface|type)\s+[A-Za-z_$]|:\s*(?:string|number|boolean)\b/m],
+      ["rust", /^\s*(?:fn\s+\w+|use\s+std::|let\s+mut\b)/m],
+      ["go", /^\s*(?:package\s+main|func\s+\w+\s*\()/m],
+      ["java", /^\s*(?:public\s+static\s+void\s+main|public\s+class\s+\w+)/m],
+      ["cpp", /^\s*#\s*include\s*[<"]|\bstd::\w+/m],
+      ["sql", /^\s*(?:select\b.+\bfrom\b|insert\s+into\b|update\b.+\bset\b|create\s+table\b)/mi],
+      ["html", /^\s*(?:<!doctype\s+html\b|<html\b|<div\b|<section\b|<article\b)/i]
+    ];
+    function detectLanguage(code) {
+      const text = String(code).trim();
+      const score = STRONG.filter((pattern) => pattern.test(text)).length * 4 + WEAK.reduce((sum, [pattern, value]) => sum + (pattern.test(text) ? value : 0), 0);
+      if (text.length < 8 || score < 3) {
+        return "";
+      }
+      try {
+        const value = JSON.parse(text);
+        if (value && typeof value === "object") {
+          return "json";
+        }
+      } catch {
+      }
+      return DETECT.find(([, pattern]) => pattern.test(text))?.[0] || "";
+    }
+    module2.exports = { detectLanguage };
+  }
+});
+
 // node_modules/sanitize-html/node_modules/htmlparser2/lib/Tokenizer.js
 var require_Tokenizer = __commonJS({
   "node_modules/sanitize-html/node_modules/htmlparser2/lib/Tokenizer.js"(exports2) {
@@ -69358,6 +69537,249 @@ and ensure you are accounting for this risk.
   }
 });
 
+// src/callouts.js
+var require_callouts = __commonJS({
+  "src/callouts.js"(exports2, module2) {
+    "use strict";
+    var { escapeHtml } = require_utils();
+    var CALLOUTS = {
+      note: ["\u2139", "Note"],
+      tip: ["\u2713", "Tip"],
+      important: ["!", "Important"],
+      warning: ["\u26A0", "Warning"],
+      caution: ["\u26D4", "Caution"]
+    };
+    var MARKER = /^\s*\[!([A-Za-z0-9_-]+)\]\s*[+-]?(?:\s+(\S.*?))?\s*$/;
+    function isBlank(token) {
+      return ["softbreak", "hardbreak"].includes(token.type) || token.type === "text" && !token.content.trim() || token.type === "html_inline" && /^(?:<\/?span\b|<!--)/i.test(token.content);
+    }
+    function installCallouts(md) {
+      md.core.ruler.push("mdext_callouts", (state) => {
+        const { tokens } = state;
+        for (let index = 0; index + 2 < tokens.length; index += 1) {
+          const [quote, paragraph, inline] = tokens.slice(index, index + 3);
+          if (quote.type !== "blockquote_open" || paragraph.type !== "paragraph_open" || !inline.content.startsWith("[!")) {
+            continue;
+          }
+          const lineEnd = inline.children.findIndex((token) => ["softbreak", "hardbreak"].includes(token.type));
+          const firstLine = lineEnd < 0 ? inline.children : inline.children.slice(0, lineEnd);
+          const text = firstLine.filter((token) => ["text", "text_special", "code_inline"].includes(token.type));
+          const marker = MARKER.exec(text.map((token) => token.content).join(""));
+          if (!marker) {
+            continue;
+          }
+          const type = marker[1].toLowerCase();
+          const kind = CALLOUTS[type] ? type : "note";
+          const [icon, title] = CALLOUTS[type] || [CALLOUTS.note[0], type[0].toUpperCase() + type.slice(1)];
+          inline.children = [
+            ...firstLine.filter((token) => token.type === "html_inline" || token.type === "image"),
+            ...lineEnd < 0 ? [] : inline.children.slice(lineEnd + 1)
+          ];
+          if (inline.children.every(isBlank)) {
+            paragraph.hidden = true;
+            tokens[index + 3].hidden = true;
+          }
+          const close = tokens.findIndex((token, at) => at > index && token.type === "blockquote_close" && token.level === quote.level);
+          quote.type = "mdext_callout_open";
+          quote.tag = "aside";
+          quote.attrJoin("class", `mdext-callout mdext-callout-${kind}`);
+          tokens[close].type = "mdext_callout_close";
+          const header = new state.Token("mdext_callout_title", "", 0);
+          header.meta = { icon, title: marker[2] || title };
+          tokens.splice(index + 1, 0, header);
+        }
+      });
+      md.renderer.rules.mdext_callout_title = (tokens, index) => {
+        const { icon, title } = tokens[index].meta;
+        return `<div class="mdext-callout-title"><span class="mdext-callout-icon">${icon}</span>${escapeHtml(title)}</div><div class="mdext-callout-content">`;
+      };
+      md.renderer.rules.mdext_callout_close = () => "</div></aside>\n";
+    }
+    module2.exports = { installCallouts };
+  }
+});
+
+// src/dollarMath.js
+var require_dollarMath = __commonJS({
+  "src/dollarMath.js"(exports2, module2) {
+    "use strict";
+    var { escapeHtml } = require_utils();
+    var COMMAND = /\\[a-zA-Z]/;
+    var CODE = new RegExp([
+      // Names, options, paths and assignments.
+      String.raw`[A-Za-z]{2,}_[A-Za-z]{2,}|[A-Za-z]{2}\]?<?=$|[A-Za-z]{2,}-$|\w/$|\s--?[a-z]+\s|(?:^|\s)/[a-z]{3,}|/\w+[/.]\w`,
+      String.raw`^\{[A-Za-z_]\w+\}|^[A-Za-z]{4,}[:,;.)\]]|[a-z]\.[A-Z][a-z]+`,
+      // Punctuation of scripts and of quotations.
+      String.raw`//|::|;;|&&|\[\[\s|\s\]\]|\)\)[;\n]|[#@][A-Za-z]|'\s+(?:[a-z]{2,}\s|')|\n[^\n]*\n`,
+      // Words one after the other, or the start of a quotation.
+      String.raw`\b[a-z]{3,}\s+[a-z]{4,}\b|\s'$`,
+      // A price, and what is said about it.
+      String.raw`^\d[\d,.]*(?:[kKmMbB]\b|\s*[A-Za-z]{3,})`
+    ].join("|"));
+    var BROKEN = /(?<!\\)[#%]|[_^]\s*$|_[A-Za-z0-9]_|\\\\[nrt]$/;
+    var CAPITAL_COMMAND = new RegExp(String.raw`\\(?!(?:Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega|Re|Im|Pr|Bbb|Vert|Tiny|Large|LARGE|Huge|TeX|LaTeX` + String.raw`|Big{1,2}[lmr]?|(?:Up|Down|Left|Right|Updown|Leftright|Longleft|Longright|Longleftright)arrow)(?![a-z]))[A-Z][a-z]`);
+    function count(text, pattern) {
+      return (text.match(pattern) || []).length;
+    }
+    function isMistakenMath(tex) {
+      const bare = tex.replace(/\\[{}]/g, "");
+      if (/["`“”]|\*\*/.test(tex) || count(bare, /\{/g) !== count(bare, /\}/g)) {
+        return true;
+      }
+      if (BROKEN.test(tex) || CAPITAL_COMMAND.test(tex) || /(?<!\\)&/.test(tex) && !tex.includes("\\begin")) {
+        return true;
+      }
+      return !COMMAND.test(tex) && (CODE.test(tex) || count(tex, /[([]/g) !== count(tex, /[)\]]/g));
+    }
+    function findUnescaped(source, mark, from) {
+      for (let at = source.indexOf(mark, from); at >= 0; at = source.indexOf(mark, at + 1)) {
+        let slashes = 0;
+        while (source[at - 1 - slashes] === "\\") {
+          slashes += 1;
+        }
+        if (slashes % 2 === 0) {
+          return at;
+        }
+      }
+      return -1;
+    }
+    function inlineMath(state, silent) {
+      const { src, pos } = state;
+      if (src[pos] !== "$") {
+        return false;
+      }
+      const mark = src[pos + 1] === "$" ? "$$" : "$";
+      const start = pos + mark.length;
+      const end = findUnescaped(src, mark, start);
+      if (end < 0 || end >= state.posMax) {
+        return false;
+      }
+      const tex = src.slice(start, end);
+      const next = src[end + mark.length] || "";
+      if (!tex.trim() || next === "$") {
+        return false;
+      }
+      if (mark === "$" && (/^\s|\s$/.test(tex) || /\d/.test(next) || /[A-Za-z0-9]/.test(src[pos - 1] || ""))) {
+        return false;
+      }
+      if (/[({]/.test(next) && /^\w{2,}$/.test(tex) || /[A-Za-z]/.test(next) && /^[A-Za-z]{4,}$/.test(tex)) {
+        return false;
+      }
+      if (isMistakenMath(mark === "$" ? tex : tex.trim().replace(/\n/g, " "))) {
+        return false;
+      }
+      if (!silent) {
+        const token = state.push("mdext_math_inline", "math", 0);
+        token.content = tex;
+        token.markup = mark;
+      }
+      state.pos = end + mark.length;
+      return true;
+    }
+    function blockMath(state, startLine, endLine, silent) {
+      const start = state.bMarks[startLine] + state.tShift[startLine];
+      if (state.sCount[startLine] - state.blkIndent >= 4 || !state.src.startsWith("$$", start)) {
+        return false;
+      }
+      const first = state.src.slice(start + 2, state.eMarks[startLine]).trimEnd();
+      let last = startLine;
+      let tex = "";
+      if (first.includes("$$")) {
+        if (first.indexOf("$$") !== first.length - 2) {
+          return false;
+        }
+        tex = first.slice(0, -2);
+      } else {
+        let line = "";
+        do {
+          last += 1;
+          if (last >= endLine || state.sCount[last] < state.blkIndent) {
+            return false;
+          }
+          line = state.src.slice(state.bMarks[last] + state.tShift[last], state.eMarks[last]).trimEnd();
+        } while (!line.endsWith("$$"));
+        const body = state.getLines(startLine + 1, last, state.blkIndent, false);
+        tex = [first, body, line.slice(0, -2)].filter((part) => part.trim()).join("\n");
+      }
+      if (!tex.trim() || /\n\s*\n/.test(tex) && !COMMAND.test(tex)) {
+        return false;
+      }
+      if (!silent) {
+        const token = state.push("mdext_math_block", "math", 0);
+        token.block = true;
+        token.content = tex.trim();
+        token.map = [startLine, last + 1];
+        state.line = last + 1;
+      }
+      return true;
+    }
+    function installDollarMath(md) {
+      md.inline.ruler.before("escape", "mdext_math_inline", inlineMath);
+      md.block.ruler.before("fence", "mdext_math_block", blockMath, { alt: ["paragraph", "blockquote", "list"] });
+      md.renderer.rules.mdext_math_inline = (tokens, index) => {
+        const { content, markup } = tokens[index];
+        return markup === "$$" ? `<span class="mdext-math-display">\\[${escapeHtml(content)}\\]</span>` : `<span class="mdext-math-inline">\\(${escapeHtml(content)}\\)</span>`;
+      };
+      md.renderer.rules.mdext_math_block = (tokens, index) => {
+        const { content, map } = tokens[index];
+        return `<div class="mdext-math-block" data-md-line-start="${map[0]}" data-md-line-end="${map[1]}">\\[${escapeHtml(content)}\\]</div>
+`;
+      };
+    }
+    module2.exports = { installDollarMath, isMistakenMath };
+  }
+});
+
+// src/exportArtifacts.js
+var require_exportArtifacts = __commonJS({
+  "src/exportArtifacts.js"(exports2, module2) {
+    "use strict";
+    function normalizeExportArtifacts(markdown) {
+      const lines = String(markdown || "").match(/[^\n]*\n|[^\n]+$/g) || [];
+      const output = [...lines];
+      const lonelyDollars = [];
+      let fence = "";
+      let writingOpen = false;
+      let userCallout = false;
+      lines.forEach((line, index) => {
+        let content = line.replace(/[\r\n]+$/, "");
+        const ending = line.slice(content.length);
+        const quoted = /^[ \t]{0,3}>/.test(content);
+        if (userCallout && quoted) {
+          content = content.replace(/^([ \t]{0,3}>[ \t]?)>(?=[ \t]|$)/, "$1\\>");
+          output[index] = content + ending;
+        }
+        userCallout = quoted && (userCallout || content.includes("cgpt-user-callout-marker"));
+        const mark = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(content);
+        if (fence) {
+          if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) {
+            fence = "";
+          }
+          return;
+        }
+        if (mark) {
+          fence = mark[1];
+        } else if (/^[ \t]{0,3}:::writing\{[^{}\r\n]*\}[ \t]*$/.test(content)) {
+          output[index] = ending;
+          writingOpen = true;
+        } else if (writingOpen && /^[ \t]{0,3}:::[ \t]*$/.test(content)) {
+          output[index] = ending;
+          writingOpen = false;
+        } else if (content.trim() === "$") {
+          lonelyDollars.push(index);
+        }
+      });
+      for (let pair = 0; pair + 1 < lonelyDollars.length; pair += 2) {
+        for (const index of [lonelyDollars[pair], lonelyDollars[pair + 1]]) {
+          output[index] = lines[index].replace("$", () => "$$");
+        }
+      }
+      return output.join("");
+    }
+    module2.exports = { normalizeExportArtifacts };
+  }
+});
+
 // src/renderer.js
 var require_renderer = __commonJS({
   "src/renderer.js"(exports2, module2) {
@@ -69369,50 +69791,30 @@ var require_renderer = __commonJS({
     var { renderKnownDilWidgets } = require_dilWidgets();
     var taskLists = require_markdown_it_task_lists();
     var hljs = require_lib2();
+    var { detectLanguage } = require_codeLanguage();
     var sanitizeHtml = require_sanitize_html();
+    var { installCallouts } = require_callouts();
+    var { installDollarMath } = require_dollarMath();
+    var { normalizeExportArtifacts } = require_exportArtifacts();
     var { escapeHtml, sha1, textToBase64 } = require_utils();
-    var CALLOUTS = {
-      NOTE: ["note", "\u2139", "Note"],
-      TIP: ["tip", "\u2713", "Tip"],
-      IMPORTANT: ["important", "!", "Important"],
-      WARNING: ["warning", "\u26A0", "Warning"],
-      CAUTION: ["caution", "\u26D4", "Caution"]
-    };
-    function installDollarMath(md) {
-      md.inline.ruler.before("escape", "mdext_dollar_math", (state, silent) => {
-        const start = state.pos;
-        if (state.src[start] !== "$" || state.src[start + 1] === "$" || state.src[start - 1] === "\\") {
-          return false;
-        }
-        const first = state.src[start + 1];
-        if (!first || /\s|\d/.test(first)) {
-          return false;
-        }
-        let end = start + 1;
-        while ((end = state.src.indexOf("$", end)) >= 0) {
-          if (state.src[end - 1] === "\\") {
-            end += 1;
-            continue;
+    var HIDING_TAGS = "script|style|title|textarea|xmp|iframe|noembed|noframes|plaintext";
+    var HIDDEN_ELEMENT = new RegExp(`<(${HIDING_TAGS})(?=[\\s/>])[^>]*>[\\s\\S]*?</\\1\\s*>`, "gi");
+    var HIDING_TAG = new RegExp(`<(?=!doctype\\s|/?(?:${HIDING_TAGS})(?:[\\s/>]|$))`, "gi");
+    var CARD_TITLE = /<title(?=\s+[A-Za-z])[^>]*>([\s\S]*?)<\/title\s*>/gi;
+    function showHidingTags(html) {
+      return html.replace(CARD_TITLE, "<div><strong>$1</strong></div>").replace(HIDDEN_ELEMENT, (element) => escapeHtml(element)).replace(HIDING_TAG, "&lt;");
+    }
+    function replaceDashesAndEllipses(state) {
+      for (const { type, children } of state.tokens) {
+        let inAutolink = false;
+        for (const token of type === "inline" ? children : []) {
+          if (token.type === "link_open" || token.type === "link_close") {
+            inAutolink = token.type === "link_open" && token.info === "auto";
+          } else if (token.type === "text" && !inAutolink) {
+            token.content = token.content.replace(/(^|[^.])\.{3}(?![./\\])/g, "$1\u2026").replace(/(^|[^-])---(?=[^-]|$)/gm, "$1\u2014").replace(/(^|\s)--(?=\s|$)/gm, "$1\u2013").replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, "$1\u2013");
           }
-          if (state.src[end + 1] === "$" || /\s/.test(state.src[end - 1] || "")) {
-            end += 1;
-            continue;
-          }
-          break;
         }
-        if (end < 0) {
-          return false;
-        }
-        if (!silent) {
-          const token = state.push("mdext_math_inline", "math", 0);
-          token.content = state.src.slice(start + 1, end);
-        }
-        state.pos = end + 1;
-        return true;
-      });
-      md.renderer.rules.mdext_math_inline = (tokens, index) => {
-        return `<span class="mdext-math-inline">\\(${escapeHtml(tokens[index].content)}\\)</span>`;
-      };
+      }
     }
     function createMarkdownRenderer() {
       const md = new MarkdownIt({
@@ -69420,19 +69822,21 @@ var require_renderer = __commonJS({
         linkify: true,
         typographer: true,
         highlight(code, language) {
-          const requested = String(language || "").trim();
+          const requested = String(language || "").trim() || detectLanguage(code);
           try {
-            if (requested && hljs.getLanguage(requested)) {
+            if (hljs.getLanguage(requested)) {
               return hljs.highlight(code, { language: requested, ignoreIllegals: true }).value;
             }
-            return hljs.highlightAuto(code).value;
           } catch {
-            return escapeHtml(code);
           }
+          return escapeHtml(code);
         }
       }).enable(["table", "strikethrough"]);
-      md.use(taskLists, { enabled: true, label: true, labelAfter: true });
+      md.core.ruler.at("replacements", replaceDashesAndEllipses);
+      md.use(taskLists, { enabled: true });
       installDollarMath(md);
+      installCallouts(md);
+      md.renderer.rules.html_inline = (tokens, index) => showHidingTags(tokens[index].content);
       return md;
     }
     function addSourceLineMetadata(md) {
@@ -69446,7 +69850,7 @@ var require_renderer = __commonJS({
         return original(tokens, index, options);
       };
     }
-    function sanitizeRenderedMarkdown(body, atlas = false) {
+    function sanitizeRenderedMarkdown(body, atlas = false, resolveSource = (source) => source) {
       const allowedStyles = { "*": {
         display: [/^(?:flex|grid)$/],
         "flex-direction": [/^(?:row|column)$/],
@@ -69462,6 +69866,8 @@ var require_renderer = __commonJS({
         flex: [/^1$/],
         left: [/^\d+(?:\.\d+)?%$/]
       } };
+      const size = [/^\d+(?:\.\d+)?(?:px|em|%)$/];
+      const cell = ["style", "align", "valign", "width", "colspan", "rowspan", "scope"];
       return sanitizeHtml(body, {
         allowedTags: sanitizeHtml.defaults.allowedTags.concat([
           "img",
@@ -69482,13 +69888,40 @@ var require_renderer = __commonJS({
         allowedAttributes: {
           "*": ["class", "id", "title", "aria-label", "aria-pressed", "role", "tabindex", "data-*", ...atlas ? ["style"] : []],
           a: ["href", "title", "data-mdext-href", "data-mdext-external"],
-          img: ["src", "alt", "title", "width", "height", "loading"],
+          img: ["src", "alt", "title", "width", "height", "align", "style", "loading"],
           code: ["class"],
-          ol: ["start"],
+          ol: ["start", "type", "reversed"],
+          ...Object.fromEntries(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "caption", "tr"].map((tag) => [tag, ["align"]])),
+          table: ["align", "width", "style"],
+          th: cell,
+          td: cell,
+          col: ["span", "width", "style"],
+          colgroup: ["span", "width"],
           input: ["type", "checked", "disabled"],
+          details: ["open"],
           button: ["type", "aria-pressed", "class", "data-*"]
         },
-        ...atlas ? { allowedStyles } : {},
+        allowedStyles: atlas ? allowedStyles : {
+          th: { "text-align": [/^(?:left|right|center)$/], width: size },
+          td: { "text-align": [/^(?:left|right|center)$/], width: size },
+          table: { width: size },
+          img: { width: size, height: size, "max-width": size },
+          col: { width: size }
+        },
+        // Pictures and links in HTML need the same care as those in Markdown.
+        transformTags: {
+          img: (tagName, attribs) => ({
+            tagName,
+            attribs: attribs.src ? { ...attribs, src: resolveSource(attribs.src) || attribs.src } : attribs
+          }),
+          a: (tagName, attribs) => ({
+            tagName,
+            attribs: /^(?:(?:https?|mailto|tel):|(?!#|[a-z][a-z0-9+.-]*:).)/i.test(attribs.href || "") && !attribs["data-mdext-href"] ? { ...attribs, href: "#", "data-mdext-href": attribs.href } : attribs
+          })
+        },
+        // `<div />` is an empty element and `<Card />` hides nothing after it.
+        parser: { recognizeSelfClosing: true },
+        nonTextTags: ["script", "style", "textarea", "noscript"],
         allowedSchemes: ["http", "https", "mailto", "tel", "data"],
         allowedSchemesByTag: {
           img: ["http", "https", "data"]
@@ -69497,31 +69930,17 @@ var require_renderer = __commonJS({
         disallowedTagsMode: "discard"
       });
     }
-    function transformCallouts(body) {
-      return body.replace(
-        /<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\r\n<]*)(?:\r?\n)?([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
-        (_match, blockAttrs, pAttrs, type, customTitle, firstParagraph, rest) => {
-          const [cssKind, icon, defaultTitle] = CALLOUTS[String(type).toUpperCase()] || CALLOUTS.NOTE;
-          const title = String(customTitle || "").trim() || defaultTitle;
-          return `<aside class="mdext-callout mdext-callout-${cssKind}"${blockAttrs}><div class="mdext-callout-title"><span class="mdext-callout-icon">${icon}</span>${escapeHtml(title)}</div><div class="mdext-callout-content">${firstParagraph.trim() ? `<p${pAttrs}>${firstParagraph}</p>` : ""}${rest}</div></aside>`;
-        }
-      );
-    }
-    function embeddedSvgShell({ dataUri, error, lineStart, lineEnd }) {
+    function embeddedSvgShell({ dataUri, error, source, lineStart, lineEnd }) {
       const lineAttrs = Number.isInteger(lineStart) && Number.isInteger(lineEnd) ? ` data-md-line-start="${lineStart}" data-md-line-end="${lineEnd}"` : "";
       if (dataUri) {
         return `<div class="mdext-svg-fence"${lineAttrs}><img class="mdext-embedded-svg" src="${dataUri}" alt="Embedded SVG image"></div>`;
       }
-      return `<div class="mdext-svg-error"${lineAttrs}>${escapeHtml(error || "Embedded SVG rendering failed.")}</div>`;
+      return `<div class="mdext-svg-error"${lineAttrs}>${escapeHtml(error || "Embedded SVG rendering failed.")}${source ? `<pre><code class="language-svg">${escapeHtml(source)}</code></pre>` : ""}</div>`;
     }
-    function diagramShell({ id, kind, source, renderedSvg, renderer, error }) {
-      const rustSvgB64 = renderedSvg ? textToBase64(renderedSvg) : "";
-      const sourceB64 = textToBase64(source);
-      const rendererLabel = kind === "mermaid" ? renderer === "rust" ? "R" : "J" : "";
-      const toggle = kind === "mermaid" ? `<button class="diagram-button renderer-toggle" title="Toggle Rust/JavaScript renderer" ${rustSvgB64 ? "" : 'data-rust-unavailable="1"'}>${rendererLabel}</button>` : "";
-      const content = renderedSvg ? renderedSvg : kind === "mermaid" ? '<div class="diagram-loading">Rendering Mermaid\u2026</div>' : `<div class="diagram-error">${escapeHtml(error || "Diagram rendering failed.")}</div>`;
-      const errorNote = error ? `<div class="diagram-notice" title="${escapeHtml(error)}">${escapeHtml(error)}</div>` : "";
-      return `<section class="diagram-shell ${kind}-shell" data-diagram-id="${id}" data-kind="${kind}" data-renderer="${renderer}" data-source-b64="${sourceB64}" data-rust-svg-b64="${rustSvgB64}"><div class="diagram-toolbar">${toggle}<button class="diagram-button fit-button">Fit</button><button class="diagram-button zoom-out-button" aria-label="Zoom out">\u2212</button><button class="diagram-button zoom-in-button" aria-label="Zoom in">+</button><button class="diagram-button pan-left-button" aria-label="Pan left">\u2190</button><button class="diagram-button pan-right-button" aria-label="Pan right">\u2192</button><button class="diagram-button pan-up-button" aria-label="Pan up">\u2191</button><button class="diagram-button pan-down-button" aria-label="Pan down">\u2193</button><span class="diagram-zoom-label">100%</span></div>${errorNote}<div class="diagram-viewport" tabindex="0"><div class="diagram-canvas">${content}</div></div></section>`;
+    function diagramShell({ id, kind, source, renderer, choice }) {
+      const toggle = choice ? `<button class="diagram-button renderer-toggle">${renderer === "rust" ? "R" : "J"}</button>` : "";
+      const content = `<div class="diagram-loading">Rendering ${kind === "mermaid" ? "Mermaid" : "PlantUML"}\u2026</div>`;
+      return `<section class="diagram-shell ${kind}-shell" data-diagram-id="${id}" data-kind="${kind}" data-renderer="${renderer}" data-source-b64="${textToBase64(source)}"><div class="diagram-toolbar">${toggle}<button class="diagram-button fit-button">Fit</button><button class="diagram-button zoom-out-button" aria-label="Zoom out">\u2212</button><button class="diagram-button zoom-in-button" aria-label="Zoom in">+</button><button class="diagram-button pan-left-button" aria-label="Pan left">\u2190</button><button class="diagram-button pan-right-button" aria-label="Pan right">\u2192</button><button class="diagram-button pan-up-button" aria-label="Pan up">\u2191</button><button class="diagram-button pan-down-button" aria-label="Pan down">\u2193</button><span class="diagram-zoom-label">100%</span></div><div class="diagram-viewport" tabindex="0"><div class="diagram-canvas">${content}</div></div></section>`;
     }
     function extractRawSvgBlocks(markdown, embeddedSvgs) {
       const lines = String(markdown).match(/[^\n]*\n|[^\n]+$/g) || [];
@@ -69609,8 +70028,7 @@ var require_renderer = __commonJS({
         }
         return defaultFence(tokens, index, options, env, self);
       };
-      const defaultHtmlBlock = md.renderer.rules.html_block || ((tokens, index) => tokens[index].content);
-      md.renderer.rules.html_block = (tokens, index, options, env, self) => {
+      md.renderer.rules.html_block = (tokens, index) => {
         const token = tokens[index];
         const source = String(token.content || "").trim();
         if (/^<svg\b/i.test(source) && /<\/svg\s*>$/i.test(source)) {
@@ -69620,7 +70038,7 @@ var require_renderer = __commonJS({
           embeddedSvgs.push({ id, source, lineStart, lineEnd });
           return `<div class="mdext-svg-placeholder" data-svg-placeholder="${id}"></div>`;
         }
-        return defaultHtmlBlock(tokens, index, options, env, self);
+        return showHidingTags(token.content);
       };
       const defaultImage = md.renderer.rules.image;
       md.renderer.rules.image = (tokens, index, options, env, self) => {
@@ -69633,6 +70051,16 @@ var require_renderer = __commonJS({
             token.attrs[srcIndex][1] = resolved;
           }
           token.attrSet("loading", "lazy");
+          const lineOf = (from, step) => {
+            const line = [];
+            for (let at = from + step; tokens[at] && !["softbreak", "hardbreak"].includes(tokens[at].type); at += step) {
+              line.push(tokens[at]);
+            }
+            return line;
+          };
+          if ([...lineOf(index, -1), ...lineOf(index, 1)].some((other) => other.type === "image" || other.content.trim())) {
+            token.attrJoin("class", "mdext-inline-picture");
+          }
         }
         return defaultImage(tokens, index, options, env, self);
       };
@@ -69651,57 +70079,38 @@ var require_renderer = __commonJS({
       };
       const forms = prepareForms(String(markdown || ""));
       const cards = [];
-      const cardSource = renderAtlasCards(forms.source, (source) => {
+      const cardSource = renderAtlasCards(normalizeExportArtifacts(forms.source), (source) => {
         const result = diagramRenderers.renderEmbeddedSvg(source.replace(/<svg\b([^>]*)>/, (tag, attributes) => /\scolor\s*=/.test(attributes) ? tag : `<svg color="#222"${attributes}>`));
-        return embeddedSvgShell(result);
+        return embeddedSvgShell({ ...result, source });
       }, (source) => md.renderInline(source), (card) => {
         const id = `atlas-${cards.length}-${sha1(card).slice(0, 12)}`;
         cards.push({ id, body: sanitizeRenderedMarkdown(card, true) });
         return `<div data-atlas-placeholder="${id}"></div>`;
       });
       let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(cardSource), embeddedSvgs)));
-      body = transformCallouts(body);
       for (const embeddedSvg of embeddedSvgs) {
         const result = typeof diagramRenderers?.renderEmbeddedSvg === "function" ? diagramRenderers.renderEmbeddedSvg(embeddedSvg.source) : { dataUri: "", error: "Embedded SVG renderer is unavailable." };
         const placeholder = `<div class="mdext-svg-placeholder" data-svg-placeholder="${embeddedSvg.id}"></div>`;
-        body = body.replace(placeholder, embeddedSvgShell({
+        body = body.replace(placeholder, () => embeddedSvgShell({
           ...embeddedSvg,
           dataUri: result.dataUri,
           error: result.error
         }));
       }
-      body = sanitizeRenderedMarkdown(body);
+      body = sanitizeRenderedMarkdown(body, false, (source) => resolveAsset(documentPath, source));
       for (const card of cards) {
-        body = body.replace(`<div data-atlas-placeholder="${card.id}"></div>`, card.body);
+        body = body.replace(`<div data-atlas-placeholder="${card.id}"></div>`, () => card.body);
       }
-      const rendered = await Promise.all(diagrams.map(async (diagram) => {
-        if (diagram.kind === "mermaid") {
-          const result2 = await diagramRenderers.renderMermaid(diagram.source);
-          return {
-            ...diagram,
-            renderedSvg: result2.svg,
-            renderer: result2.renderer,
-            error: result2.error
-          };
-        }
-        const result = await diagramRenderers.renderPlantUml(diagram.source);
-        return {
-          ...diagram,
-          renderedSvg: result.svg,
-          renderer: "plantuml",
-          error: result.error
-        };
-      }));
-      for (const diagram of rendered) {
+      for (const diagram of diagrams) {
         const placeholder = `<div class="mdext-diagram-placeholder" data-diagram-placeholder="${diagram.id}"></div>`;
-        body = body.replace(placeholder, diagramShell(diagram));
+        const renderer = diagram.kind === "mermaid" ? diagramRenderers.mermaidChoice() : { renderer: "plantuml" };
+        body = body.replace(placeholder, () => diagramShell({ ...diagram, ...renderer }));
       }
       body = finishForms(body, forms);
       return { formFieldCount: forms.fields.length, formRevision: forms.revision, formError: forms.error, body, diagramCount: diagrams.length, embeddedSvgCount: embeddedSvgs.length + cards.reduce((count, card) => count + (card.body.match(/class="mdext-embedded-svg"/g) || []).length, 0) };
     }
     module2.exports = {
       renderMarkdown,
-      transformCallouts,
       diagramShell
     };
   }
@@ -69893,7 +70302,8 @@ var require_webview = __commonJS({
       const atlasStyle = resourceUri(webview, context, "media", "atlas.css");
       const dilWidgetStyle = resourceUri(webview, context, "media", "dilWidgets.css");
       const highlightStyle = resourceUri(webview, context, "media", "vendor", "highlight.css");
-      const mermaidScript = resourceUri(webview, context, "media", "vendor", "mermaid.min.js");
+      const mermaidScript = resourceUri(webview, context, "vendor", "renderers", "mermaid", "mermaid.min.js");
+      const mermaidThemes = resourceUri(webview, context, "vendor", "renderers", "mermaid", "host.js");
       const mathJaxScript = resourceUri(webview, context, "media", "vendor", "tex-svg.js");
       const csp = [
         "default-src 'none'",
@@ -69917,17 +70327,16 @@ var require_webview = __commonJS({
     window.MathJax = {
       startup: { typeset: false },
       tex: {
-        // The Markdown renderer classifies $...$ math and emits explicit
-        // \\(...\\) delimiters. Do not let MathJax rescan ordinary currency
-        // dollar signs as TeX delimiters.
+        // The Markdown renderer finds the formulas and emits explicit
+        // delimiters. Do not let MathJax rescan prices and scripts, where
+        // $$ is the number of a process, for dollar signs.
         inlineMath: [['\\\\(', '\\\\)']],
-        displayMath: [['\\\\[', '\\\\]'], ['$$', '$$']]
+        displayMath: [['\\\\[', '\\\\]']]
       },
       svg: { fontCache: 'global', scale: 1.05 },
       options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
     };
   </script>
-  <script nonce="${scriptNonce}" src="${mermaidScript}"></script>
   <script nonce="${scriptNonce}" src="${mathJaxScript}"></script>
   <title>mdExt</title>
 </head>
@@ -69984,6 +70393,8 @@ var require_webview = __commonJS({
   <script nonce="${scriptNonce}" src="${formScript}"></script>
   <script nonce="${scriptNonce}" src="${dilWidgetScript}"></script>
   <script nonce="${scriptNonce}" src="${previewScript}"></script>
+  <script nonce="${scriptNonce}" src="${mermaidScript}"></script>
+  <script nonce="${scriptNonce}" src="${mermaidThemes}"></script>
 </body>
 </html>`;
     }
@@ -70003,10 +70414,12 @@ var require_previewCoordinator = __commonJS({
     var {
       PREVIEW_HIGHLIGHT_KIND_IMPORTANT,
       PREVIEW_HIGHLIGHT_KIND_NORMAL,
+      canonicalPath,
       loadHighlightEntries,
+      moveHighlightEntries,
       normalizeHighlightEntries,
       replaceHighlightRange,
-      saveHighlightEntries
+      updateHighlightEntries
     } = require_highlightStore();
     var { renderMarkdown } = require_renderer();
     var { PdfExporter } = require_pdfExporter();
@@ -70022,9 +70435,6 @@ var require_previewCoordinator = __commonJS({
     var PREVIEW_FONT_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1e3;
     var PREVIEW_FONT_GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1e3;
     var PREVIEW_FONT_MAX_ENTRIES = 500;
-    function entriesSignature(entries) {
-      return JSON.stringify(normalizeHighlightEntries(entries));
-    }
     function escapeRegexCharacter(character) {
       return "\\^$.*+?()[]{}|".includes(character) ? `\\${character}` : character;
     }
@@ -70144,9 +70554,20 @@ var require_previewCoordinator = __commonJS({
         this.renderSurface(surface, document2);
       }
       attachMessages(surface) {
+        let pageLoaded;
+        surface.loaded = new Promise((resolve) => {
+          pageLoaded = resolve;
+        });
+        let wasLoaded = false;
         surface.webview.onDidReceiveMessage(async (message) => {
           const type = String(message?.type || "");
-          if (type === "saveFormField") {
+          if (type === "ready") {
+            pageLoaded();
+            if (wasLoaded) {
+              await this.renderSurface(surface);
+            }
+            wasLoaded = true;
+          } else if (type === "saveFormField") {
             await this.saveFormField(surface, message);
           } else if (type === "refresh") {
             await this.renderSurface(surface);
@@ -70175,6 +70596,10 @@ var require_previewCoordinator = __commonJS({
             });
           } else if (type === "persistentHighlightsResolved") {
             await this.onPersistentHighlightsResolved(surface, message.entries);
+          } else if (type === "renderDiagram") {
+            const drawn = message.renderer === "plantuml" ? this.diagramRenderers.renderPlantUml(message.source) : this.diagramRenderers.renderWithMmdr(message.source, message.theme);
+            const result = await drawn.catch((error) => ({ svg: "", error: String(error?.message || error) }));
+            surface.webview.postMessage({ type: "renderedDiagram", request: message.request, ...result });
           } else if (type === "createPdf") {
             await this.createPdf(surface, String(message.html || ""));
           } else if (type === "openSource") {
@@ -70471,6 +70896,8 @@ var require_previewCoordinator = __commonJS({
             result.formRevision = await documentRevision(document2.uri.fsPath, markdown);
           }
           const persistentHighlights = await loadHighlightEntries(document2.uri.fsPath);
+          surface.resolvedHighlights = [];
+          await surface.loaded;
           const scrollLine = this.clampDocumentLine(document2, this.anchorLineForUri(document2.uri));
           if (surface.disposed || this.renderGeneration.get(surface) !== generation) {
             return;
@@ -70491,6 +70918,7 @@ var require_previewCoordinator = __commonJS({
             revision: document2.version
           });
         } catch (error) {
+          await surface.loaded;
           if (!surface.disposed && this.renderGeneration.get(surface) === generation) {
             surface.webview.postMessage({
               type: "renderError",
@@ -70866,7 +71294,9 @@ var require_previewCoordinator = __commonJS({
           return;
         }
         const normalizedEntries = normalizeHighlightEntries(entries);
-        for (const surface of this.matchingSurfaces(uri)) {
+        const document2 = uri.fsPath ? canonicalPath(uri.fsPath) : "";
+        const surfaces = [this.activitySurface, ...this.customSurfaces].filter((surface) => surface?.uri && !surface.disposed && (surface.uri.toString() === uri.toString() || document2 && surface.uri.fsPath && canonicalPath(surface.uri.fsPath) === document2));
+        for (const surface of surfaces) {
           if (surface === originSurface) {
             continue;
           }
@@ -70887,15 +71317,13 @@ var require_previewCoordinator = __commonJS({
           return;
         }
         try {
-          const currentEntries = await loadHighlightEntries(surface.uri.fsPath);
-          const updatedEntries = replaceHighlightRange(
-            currentEntries,
+          const savedEntries = await updateHighlightEntries(surface.uri.fsPath, (currentEntries) => replaceHighlightRange(
+            moveHighlightEntries(currentEntries, surface.resolvedHighlights),
             start,
             end,
             details?.kind || PREVIEW_HIGHLIGHT_KIND_NORMAL,
             details?.selectedText || ""
-          );
-          const savedEntries = await saveHighlightEntries(surface.uri.fsPath, updatedEntries);
+          ));
           this.syncPersistentHighlights(surface.uri, savedEntries);
           this.postSurfaceStatus(
             surface,
@@ -70905,21 +71333,11 @@ var require_previewCoordinator = __commonJS({
           this.postSurfaceStatus(surface, "Highlight could not be saved", true);
         }
       }
-      async onPersistentHighlightsResolved(surface, entries) {
+      onPersistentHighlightsResolved(surface, entries) {
         if (!surface?.uri?.fsPath) {
           return;
         }
-        const normalizedEntries = normalizeHighlightEntries(entries);
-        try {
-          const currentEntries = await loadHighlightEntries(surface.uri.fsPath);
-          if (entriesSignature(currentEntries) === entriesSignature(normalizedEntries)) {
-            return;
-          }
-          const savedEntries = await saveHighlightEntries(surface.uri.fsPath, normalizedEntries);
-          this.syncPersistentHighlights(surface.uri, savedEntries, surface);
-        } catch {
-          this.postSurfaceStatus(surface, "Highlight could not be saved", true);
-        }
+        surface.resolvedHighlights = normalizeHighlightEntries(entries);
       }
       syncPreviewScroll(uri, line, originSurface = null) {
         if (!uri || !Number.isFinite(line)) {
@@ -70992,7 +71410,8 @@ function activate(context) {
         coordinator.refreshVisible();
       }
     }),
-    { dispose: () => coordinator.dispose() }
+    { dispose: () => coordinator.dispose() },
+    diagramRenderers
   );
   coordinator.onActiveEditorChanged(vscode.window.activeTextEditor);
 }

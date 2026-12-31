@@ -75,7 +75,7 @@ Use `____` for an empty answer. Fields store **plain text**: Markdown punctuatio
 - The hosts share an exclusive `.mdform.lock`, make the backup before changing the source and replace the source through a temporary file in the same directory. Failed saves leave the original intact. External editors do not honor this lock; avoid editing the same document simultaneously in other applications.
 - A leftover lock after a crash blocks saves. Confirm that no program is saving, then remove that document's `.mdform.lock`. Never remove another active writer's lock.
 - Read-only folders or backup failures produce an error. Existing backups are never overwritten. Symlink/invalid backup targets are rejected.
-- Exported PDFs show saved field values. Fields without an answer show their placeholder; the Rust programs print a line to write on instead. Editor dialogs and gray affordances are hidden in print. PDFs are snapshots, not new fillable PDFs. The PDF viewers of this project do not fill in the form fields of PDF files, either.
+- Exported PDFs show saved field values. Fields without an answer show a line to write on in the Rust programs and in mdext; the Python program prints their placeholder. Editor dialogs and gray affordances are hidden in print. PDFs are snapshots, not new fillable PDFs. The PDF viewers of this project do not fill in the form fields of PDF files, either.
 
 ## User acceptance test
 

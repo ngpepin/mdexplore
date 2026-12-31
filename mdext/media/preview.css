@@ -1,15 +1,76 @@
+/* The colors of the Rust programs (mdexplore-rust/src/style.rs), for the light
+   and the dark themes of VS Code. */
 :root {
-  color-scheme: light dark;
-  --mdext-border: var(--vscode-panel-border, rgba(127, 127, 127, 0.35));
-  --mdext-muted: var(--vscode-descriptionForeground, #9ca3af);
-  --mdext-code-bg: var(--vscode-textCodeBlock-background, rgba(127, 127, 127, 0.13));
-  --mdext-toolbar-bg: color-mix(in srgb, var(--vscode-editor-background) 90%, var(--vscode-editor-foreground) 10%);
-  --mdext-note: #3b82f6;
-  --mdext-tip: #22c55e;
-  --mdext-important: #8b5cf6;
-  --mdext-warning: #f59e0b;
-  --mdext-caution: #ef4444;
+  color-scheme: light;
+  --mdext-fg: #1f2937;
+  --mdext-bg: #f9fafb;
+  --mdext-panel: #ffffff;
+  --mdext-border: #d1d5db;
+  --mdext-muted: #6b7280;
+  --mdext-quote: #9ca3af;
+  --mdext-link: #0b57d0;
+  --mdext-error: #b91c1c;
+  --mdext-code-bg: #e5e7eb;
+  --mdext-note: #2563eb;
+  --mdext-tip: #16a34a;
+  --mdext-important: #7c3aed;
+  --mdext-warning: #d97706;
+  --mdext-caution: #dc2626;
+  --mdext-callout: var(--mdext-note);
+  --mdext-callout-strength: 12%;
+  --mdext-warning-strength: 14%;
+  --mdext-caution-strength: 12%;
+  --mdext-code-comment: #64748b;
+  --mdext-code-keyword: #6d28d9;
+  --mdext-code-name: #1d4ed8;
+  --mdext-code-string: #15803d;
+  --mdext-code-escape: #b45309;
+  --mdext-code-number: #0f766e;
+  --mdext-code-function: #0369a1;
+  --mdext-code-class: #b45309;
+  --mdext-code-builtin: #0e7490;
+  --mdext-code-attribute: #9333ea;
+  --mdext-code-tag: #be123c;
+  --mdext-code-decorator: #c2410c;
+  --mdext-code-constant: #a21caf;
+  --mdext-code-operator: #be123c;
+  --mdext-code-punctuation: #475569;
   --mdext-preview-font-size: calc(var(--vscode-font-size) + 2px);
+}
+:where(body:is(.vscode-dark, .vscode-high-contrast:not(.vscode-high-contrast-light)):not(.mdext-pdf-export-mode)) {
+  color-scheme: dark;
+  --mdext-fg: #e5e7eb;
+  --mdext-bg: #191919;
+  --mdext-panel: #1f1f1f;
+  --mdext-border: #374151;
+  --mdext-muted: #9ca3af;
+  --mdext-link: #8ab4f8;
+  --mdext-error: #f87171;
+  --mdext-code-bg: #1f2937;
+  --mdext-note: #60a5fa;
+  --mdext-tip: #4ade80;
+  --mdext-important: #a78bfa;
+  --mdext-warning: #fbbf24;
+  --mdext-caution: #f87171;
+  --mdext-callout: var(--mdext-note);
+  --mdext-callout-strength: 16%;
+  --mdext-warning-strength: 20%;
+  --mdext-caution-strength: 18%;
+  --mdext-code-comment: #94a3b8;
+  --mdext-code-keyword: #c4b5fd;
+  --mdext-code-name: #bfdbfe;
+  --mdext-code-string: #86efac;
+  --mdext-code-escape: #fbbf24;
+  --mdext-code-number: #5eead4;
+  --mdext-code-function: #60a5fa;
+  --mdext-code-class: #fbbf24;
+  --mdext-code-builtin: #67e8f9;
+  --mdext-code-attribute: #d8b4fe;
+  --mdext-code-tag: #fda4af;
+  --mdext-code-decorator: #fdba74;
+  --mdext-code-constant: #f0abfc;
+  --mdext-code-operator: #fda4af;
+  --mdext-code-punctuation: #cbd5e1;
 }
 
 * { box-sizing: border-box; }
@@ -17,8 +78,8 @@ html { scroll-behavior: smooth; }
 body {
   margin: 0;
   min-width: 0;
-  color: var(--vscode-editor-foreground);
-  background: var(--vscode-editor-background);
+  color: var(--mdext-fg);
+  background: var(--mdext-bg);
   font-family: var(--vscode-font-family);
   font-size: var(--mdext-preview-font-size);
   line-height: 1.62;
@@ -34,8 +95,7 @@ body {
   min-height: 44px;
   padding: 0.45rem 0.75rem;
   border-bottom: 1px solid var(--mdext-border);
-  background: color-mix(in srgb, var(--vscode-editor-background) 94%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--mdext-panel);
 }
 .preview-header-row {
   display: flex;
@@ -49,7 +109,7 @@ body {
 #document-path { color: var(--mdext-muted); font-size: 0.82em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 0.35rem; }
 button {
-  color: var(--vscode-button-secondaryForeground, var(--vscode-editor-foreground));
+  color: var(--vscode-button-secondaryForeground, var(--mdext-fg));
   background: var(--vscode-button-secondaryBackground, rgba(127,127,127,.2));
   border: 1px solid var(--mdext-border);
   border-radius: 4px;
@@ -103,7 +163,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .preview-search-input {
   flex: 1 1 260px;
   min-width: 220px;
-  color: var(--vscode-input-foreground, var(--vscode-editor-foreground));
+  color: var(--vscode-input-foreground, var(--mdext-fg));
   background: var(--vscode-input-background, rgba(127,127,127,.14));
   border: 1px solid var(--vscode-input-border, var(--mdext-border));
   border-radius: 4px;
@@ -121,7 +181,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   white-space: nowrap;
 }
 
-.markdown-body { max-width: 1120px; margin: 0 auto; padding: 1.5rem clamp(1rem, 5vw, 4rem) 5rem; }
+.markdown-body { overflow-wrap: break-word; max-width: 1120px; margin: 0 auto; padding: 1.5rem clamp(1rem, 5vw, 4rem) 5rem; }
 .markdown-body > :first-child { margin-top: 0; }
 .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
   line-height: 1.25;
@@ -130,42 +190,51 @@ button:disabled { opacity: 0.5; cursor: default; }
   scroll-margin-top: 58px;
 }
 .markdown-body h1, .markdown-body h2 { padding-bottom: 0.28em; border-bottom: 1px solid var(--mdext-border); }
-.markdown-body a { color: var(--vscode-textLink-foreground); text-decoration: none; }
-.markdown-body a:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.markdown-body a { color: var(--mdext-link); text-decoration: none; }
+.markdown-body a:hover { color: var(--mdext-link); text-decoration: underline; }
+.markdown-body ::selection { background: rgba(66, 133, 244, 0.45); }
 .markdown-body img { display: block; max-width: 100%; height: auto; margin: 1rem auto; border-radius: 5px; }
 .markdown-body img:not(.mdext-embedded-svg) { max-height: min(70vh, 720px); object-fit: contain; }
-.markdown-body blockquote { margin: 1em 0; padding: 0.2em 1em; color: var(--mdext-muted); border-left: 0.25rem solid var(--mdext-border); }
+.markdown-body img.mdext-inline-picture { display: inline-block; margin: 0 0.15em; vertical-align: middle; }
+/* Dark lines without a background, which a dark theme would swallow. */
+:is(.vscode-dark, .vscode-high-contrast:not(.vscode-high-contrast-light)) .mdext-dark-picture { padding: 6px; background: #fff; }
+.markdown-body table[width] { display: table; }
+.mdext-math-display { display: block; }
+.mdext-math-block, .mdext-math-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.markdown-body blockquote { margin: 1em 0; padding: 0.2em 1em; color: inherit; background: none; border-left: 3px solid var(--mdext-quote); }
 .markdown-body pre { overflow: auto; padding: 1rem; background: var(--mdext-code-bg); border: 1px solid var(--mdext-border); border-radius: 6px; }
-.markdown-body code { font-family: var(--vscode-editor-font-family, monospace); }
+.markdown-body code { padding: 0; color: inherit; background: none; font-family: var(--vscode-editor-font-family, monospace), monospace; }
 .markdown-body :not(pre) > code { padding: 0.12em 0.32em; background: var(--mdext-code-bg); border-radius: 3px; }
-.markdown-body table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.markdown-body table:not([width]) { width: max-content; }
+.markdown-body table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
 .markdown-body th, .markdown-body td { padding: 0.45rem 0.7rem; border: 1px solid var(--mdext-border); }
-.markdown-body th { background: var(--mdext-code-bg); }
 .markdown-body hr { border: 0; border-top: 1px solid var(--mdext-border); margin: 2rem 0; }
 .markdown-body kbd { padding: 0.1rem 0.35rem; border: 1px solid var(--mdext-border); border-bottom-width: 2px; border-radius: 4px; background: var(--mdext-code-bg); }
 
-.mdext-callout { margin: 1.2rem 0; padding: 0.8rem 1rem; border-left: 0.32rem solid var(--mdext-note); border-radius: 5px; background: color-mix(in srgb, var(--mdext-note) 12%, transparent); }
+.mdext-callout { margin: 1.2rem 0; padding: 0.8rem 1rem; border-left: 0.32rem solid var(--mdext-callout); border-radius: 5px; background: color-mix(in srgb, var(--mdext-callout) var(--mdext-callout-strength), transparent); }
 .mdext-callout-title { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; font-weight: 700; }
 .mdext-callout-icon { width: 1.2rem; text-align: center; }
 .mdext-callout-content > :first-child { margin-top: 0; }
 .mdext-callout-content > :last-child { margin-bottom: 0; }
-.mdext-callout-tip { --mdext-note: var(--mdext-tip); }
-.mdext-callout-important { --mdext-note: var(--mdext-important); }
-.mdext-callout-warning { --mdext-note: var(--mdext-warning); }
-.mdext-callout-caution { --mdext-note: var(--mdext-caution); }
+.mdext-callout-tip { --mdext-callout: var(--mdext-tip); }
+.mdext-callout-important { --mdext-callout: var(--mdext-important); --mdext-callout-strength: var(--mdext-caution-strength); }
+.mdext-callout-warning { --mdext-callout: var(--mdext-warning); --mdext-callout-strength: var(--mdext-warning-strength); }
+.mdext-callout-caution { --mdext-callout: var(--mdext-caution); --mdext-callout-strength: var(--mdext-caution-strength); }
 
-.diagram-shell { margin: 1.35rem 0; border: 1px solid var(--mdext-border); border-radius: 7px; overflow: hidden; background: color-mix(in srgb, var(--vscode-editor-background) 97%, #0f172a 3%); }
-.diagram-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-height: 38px; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--mdext-border); background: var(--mdext-toolbar-bg); }
+.diagram-shell { margin: 1.35rem 0; border: 1px solid var(--mdext-border); border-radius: 7px; overflow: hidden; }
+.diagram-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-height: 38px; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--mdext-border); background: var(--mdext-panel); }
 .diagram-button { min-width: 2rem; padding: 0.12rem 0.45rem; font-size: 0.9em; }
 .renderer-toggle { font-weight: 800; }
 .diagram-zoom-label { min-width: 3.2rem; margin-left: auto; color: var(--mdext-muted); text-align: right; font-variant-numeric: tabular-nums; }
-.diagram-notice { padding: 0.25rem 0.6rem; overflow: hidden; color: var(--vscode-editorWarning-foreground, #f59e0b); font-size: 0.8em; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--mdext-border); }
 .diagram-viewport { max-height: min(72vh, 760px); overflow: auto; padding: 0.8rem; cursor: grab; }
 .diagram-viewport.dragging { cursor: grabbing; user-select: none; }
 .diagram-canvas { width: max-content; min-width: 100%; }
 .diagram-canvas svg { display: block; max-width: none; margin: 0 auto; transition: width 80ms ease-out, height 80ms ease-out; }
 .diagram-loading, .diagram-error { min-width: 260px; padding: 2.5rem 1rem; color: var(--mdext-muted); text-align: center; }
-.diagram-error { color: var(--vscode-errorForeground, #ef4444); }
+.diagram-error { padding: 1rem; color: var(--mdext-error); font-family: var(--vscode-editor-font-family, monospace), monospace; font-size: 0.9em; text-align: left; white-space: pre-wrap; }
+/* Always drawn with dark lines, so it gets white paper. */
+.plantuml-shell .diagram-canvas svg { background: #fff; border-radius: 6px; }
+.diagram-canvas:has(.diagram-error) { width: auto; }
 
 .preview-context-menu {
   position: fixed;
@@ -174,8 +243,8 @@ button:disabled { opacity: 0.5; cursor: default; }
   padding: 0.25rem;
   border: 1px solid var(--mdext-border);
   border-radius: 5px;
-  background: var(--vscode-menu-background, var(--vscode-editor-background));
-  color: var(--vscode-menu-foreground, var(--vscode-editor-foreground));
+  background: var(--vscode-menu-background, var(--mdext-panel));
+  color: var(--vscode-menu-foreground, var(--mdext-fg));
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
 }
 .preview-context-menu[hidden] { display: none; }
@@ -200,21 +269,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 #render-status { position: fixed; right: 0.8rem; bottom: 0.8rem; z-index: 50; max-width: min(520px, calc(100vw - 1.6rem)); padding: 0.35rem 0.65rem; opacity: 0; pointer-events: none; color: var(--vscode-statusBar-foreground); background: var(--vscode-statusBar-background); border-radius: 4px; box-shadow: 0 3px 16px rgba(0,0,0,.25); transition: opacity 120ms ease; }
 #render-status.visible { opacity: 1; }
 
+/* Paper has the light colors in every theme, on white. */
 html.mdext-pdf-export-mode,
 body.mdext-pdf-export-mode {
   color-scheme: light;
-  --vscode-editor-background: #ffffff;
-  --vscode-editor-foreground: #111827;
-  --vscode-descriptionForeground: #4b5563;
-  --vscode-textLink-foreground: #1d4ed8;
-  --vscode-textLink-activeForeground: #1e40af;
-  --vscode-editor-font-family: var(--vscode-font-family);
-  --mdext-border: #9ca3af;
-  --mdext-muted: #4b5563;
-  --mdext-code-bg: #f3f4f6;
-  --mdext-toolbar-bg: #f9fafb;
-  background: #fff !important;
-  color: #111827 !important;
+  --mdext-bg: #ffffff;
+  --mdext-code-bg: #eef0f3;
+  background: var(--mdext-bg) !important;
+  color: var(--mdext-fg) !important;
 }
 body.mdext-pdf-export-mode {
   -webkit-print-color-adjust: exact;
@@ -225,37 +287,12 @@ body.mdext-pdf-export-mode {
   max-width: none;
   margin: 0;
   padding: 0;
-  background: #fff !important;
-  color: #111827 !important;
 }
 .mdext-pdf-export-mode .markdown-body a {
-  color: #1d4ed8 !important;
+  color: var(--mdext-link) !important;
   text-decoration: underline;
 }
-.mdext-pdf-export-mode .markdown-body blockquote {
-  color: #374151 !important;
-  border-left-color: #6b7280 !important;
-}
-.mdext-pdf-export-mode .markdown-body h1,
-.mdext-pdf-export-mode .markdown-body h2 {
-  border-bottom-color: #9ca3af !important;
-}
-.mdext-pdf-export-mode .markdown-body th,
-.mdext-pdf-export-mode .markdown-body td {
-  border-color: #9ca3af !important;
-}
-.mdext-pdf-export-mode .markdown-body pre,
-.mdext-pdf-export-mode .markdown-body :not(pre) > code,
-.mdext-pdf-export-mode .markdown-body th,
-.mdext-pdf-export-mode .markdown-body kbd {
-  background: #f3f4f6 !important;
-}
-.mdext-pdf-export-mode .markdown-body hr,
-.mdext-pdf-export-mode .markdown-body kbd {
-  border-color: #9ca3af !important;
-}
 .mdext-pdf-export-mode .diagram-toolbar,
-.mdext-pdf-export-mode .diagram-notice,
 .mdext-pdf-export-mode .mdexplore-scroll-hit-overlay,
 .mdext-pdf-export-mode .mdexplore-scroll-highlight-overlay {
   display: none !important;
@@ -306,7 +343,7 @@ body.mdext-pdf-export-mode {
   body {
     color-scheme: light;
     background: #fff !important;
-    color: #111 !important;
+    color: var(--mdext-fg) !important;
   }
 
   body {
@@ -320,7 +357,6 @@ body.mdext-pdf-export-mode {
   .preview-context-menu,
   #render-status,
   .diagram-toolbar,
-  .diagram-notice,
   .mdexplore-scroll-hit-overlay,
   .mdexplore-scroll-highlight-overlay {
     display: none !important;
@@ -356,14 +392,7 @@ body.mdext-pdf-export-mode {
   }
 
   .markdown-body a {
-    color: #111 !important;
     text-decoration: underline;
-  }
-
-  .markdown-body pre,
-  .markdown-body code,
-  .markdown-body th {
-    background: #f3f4f6 !important;
   }
 
   .markdown-body pre {
@@ -463,7 +492,7 @@ body.mdext-pdf-export-mode {
   border-radius: 999px;
   pointer-events: auto;
   cursor: pointer;
-  background: rgba(114, 96, 194, 0.74);
+  background: rgba(0, 148, 173, 0.95);
   box-shadow: 0 0 0 1px rgba(17, 24, 39, 0.22);
   opacity: 0.98;
   user-select: none;
@@ -489,21 +518,14 @@ body.mdext-pdf-export-mode {
 
 /* Give percentage-only embedded SVGs a nonzero printable containing block. */
 .mdext-pdf-export-mode .mdext-svg-fence { width: 100%; }
-.mdext-pdf-export-mode .mdext-embedded-svg { display: block; width: 100%; height: auto; }
+.mdext-pdf-export-mode .mdext-embedded-svg { display: block; width: min(100%, var(--mdext-print-width, 100%)); height: auto; }
 .mdext-pdf-export-mode .markdown-body img:not(.mdext-embedded-svg) { width: auto; max-height: 5in; break-inside: avoid; page-break-inside: avoid; }
 /* Leave room for a recovered card's legend, saved values and caption on Letter. */
 .mdext-pdf-export-mode .atlas-card .mdext-embedded-svg { max-height: 4in; object-fit: contain; }
 
-/* Fixed print palette: never inherit the editor theme or translucent surfaces. */
-.mdext-pdf-export-mode .mdext-callout {
-  color: #111827 !important;
-  background: #eff6ff !important;
-  border-left-color: #1d4ed8 !important;
-  color-scheme: light;
-}
-.mdext-pdf-export-mode .mdext-callout-tip { background: #f0fdf4 !important; border-left-color: #15803d !important; }
-.mdext-pdf-export-mode .mdext-callout-important { background: #f5f3ff !important; border-left-color: #6d28d9 !important; }
-.mdext-pdf-export-mode .mdext-callout-warning { background: #fffbeb !important; border-left-color: #b45309 !important; }
-.mdext-pdf-export-mode .mdext-callout-caution { background: #fef2f2 !important; border-left-color: #b91c1c !important; }
-.mdext-pdf-export-mode .mdext-callout :is(.mdext-callout-title, .mdext-callout-content, p, li, span, strong, em, blockquote) { color: #111827 !important; }
-.mdext-pdf-export-mode .mdext-callout a { color: #1d4ed8 !important; text-decoration: underline; }
+/* Opaque, since a translucent background is not printed well. */
+.mdext-pdf-export-mode .mdext-callout { background: color-mix(in srgb, var(--mdext-callout) var(--mdext-callout-strength), #fff); }
+
+/* A formula wider than the page is made to fit: paper does not scroll. */
+.mdext-pdf-export-mode :is(.mdext-math-block, .mdext-math-display) { overflow: visible; }
+.mdext-pdf-export-mode mjx-container[display="true"] > svg { max-width: 100%; height: auto; }

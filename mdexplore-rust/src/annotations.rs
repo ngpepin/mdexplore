@@ -34,12 +34,14 @@ impl Annotations {
         let old = |space: Option<OffsetSpace>| space != Some(OffsetSpace::Preview);
         let from_source = highlights.iter().any(|h| old(h.offset_space)) || notes.iter().any(|n| old(n.offset_space));
         let source: Vec<char> = if from_source { doc.source.chars().collect() } else { Vec::new() };
-        let place = |start: u64, end: u64, anchor: Option<&str>, space| {
-            let (range, found) = index.place(&Saved { range: offsets(start, end), anchor, space }, &source);
+        let place = |start: u64, end: u64, anchor: &Anchor, space| {
+            let beginning = anchor.text.is_none() && anchor.start.is_some();
+            let saved = Saved { range: offsets(start, end), anchor: anchor.get(), beginning, space };
+            let (range, found) = index.place(&saved, &source);
             found.then_some(range)
         };
         for item in &mut highlights {
-            if let Some(range) = place(item.start, item.end, item.anchor.get(), item.offset_space) {
+            if let Some(range) = place(item.start, item.end, &item.anchor, item.offset_space) {
                 if range != offsets(item.start, item.end) {
                     item.anchor = Anchor::new(&index.text(&range));
                 }
@@ -48,7 +50,7 @@ impl Annotations {
             }
         }
         for item in &mut notes {
-            if let Some(range) = place(item.start, item.end, item.anchor.get(), item.offset_space) {
+            if let Some(range) = place(item.start, item.end, &item.anchor, item.offset_space) {
                 if range != offsets(item.start, item.end) {
                     item.anchor = Anchor::new(&index.text(&range));
                 }
@@ -178,6 +180,33 @@ mod tests {
         let edited = parse(&format!("New.\n\nA **bold** start of the text.\n\n{long}\n"));
         let again = Annotations::load(folder.path(), "a.md", &edited);
         assert_eq!(shown(&again, &edited), shown(&own, &doc));
+    }
+
+    #[test]
+    fn a_long_highlight_moves_up_with_its_text() {
+        let folder = tempfile::tempdir().unwrap();
+        let long: String = (0..200).map(|n| format!("word{n} ")).collect();
+        let after = "The text after it goes on for a while, so that there is room below.";
+        let above = "A paragraph above that is deleted later.";
+        let doc = parse(&format!("# Title\n\n{above}\n\nIntro text.\n\n{long}\n\n{after}\n"));
+        let mut own = Annotations::load(folder.path(), "a.md", &doc);
+        // From the first word on, and from the middle of the paragraph on.
+        for (first, last, kind) in [("word0 ", "word99 ", HighlightKind::Normal), ("word101 ", "word199", HighlightKind::Important)] {
+            let text = doc.text.preview_text();
+            own.highlight(&doc, text.find(first).unwrap()..text.find(last).unwrap() + last.len(), kind);
+        }
+        let wanted = shown(&own, &doc);
+        assert!(wanted[0].starts_with("word0 word1 ") && wanted[1].ends_with("word199"));
+        store::save_text_highlights(folder.path(), "a.md", &own.highlights).unwrap();
+        for text in [
+            // Without the paragraph, without anything above, and with more text.
+            format!("# Title\n\nIntro text.\n\n{long}\n\n{after}\n"),
+            format!("{long}\n\n{after}\n"),
+            format!("# Title\n\nA first one.\n\n{above}\n\nIntro text.\n\n{long}\n\n{after}\n"),
+        ] {
+            let edited = parse(&text);
+            assert_eq!(shown(&Annotations::load(folder.path(), "a.md", &edited), &edited), wanted);
+        }
     }
 
     #[test]

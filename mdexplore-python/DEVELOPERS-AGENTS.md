@@ -214,6 +214,30 @@ if changed, it must re-render instead of showing stale cached HTML.
   `tests/test_mdext_atlas_preview.py` exercises the extension's real webview
   and PDF helper, including preview restoration and chart pixels. Its print
   stylesheet caps card chart height so legends and captions fit on Letter.
+- mdExt shares `.mdexplore-highlighting.json`, its lock and its text format with
+  the desktop programs. `mdext/media/highlightCompat.js` finds saved ranges again
+  by the rules of `mdexplore-rust/src/anchors.rs`; change both together. It must
+  read the saved entries (`prepareEntries`) before it resolves them, and new
+  places are saved only together with a new highlight.
+  `tests/test_mdext_highlights.py` checks this in the real webview page.
+- mdExt's `src/dollarMath.js` follows `mdexplore-rust/src/formula.rs` in telling
+  formulas from shell code, and `src/exportArtifacts.js` follows
+  `_prepare_markdown_for_render`. `src/codeLanguage.js` follows `detect` in
+  `mdexplore-rust/src/syntax.rs`.
+- mdExt looks like the Rust programs, not like this one: page, callout and code
+  colors come from `mdexplore-rust/src/style.rs`, highlight colors from
+  `preview.rs` and `settings.rs`. `mdext/test/manifest.test.js` compares them, so
+  change both together.
+- mdExt draws with the files of `mdexplore-rust/assets/renderers/`: Mermaid in the
+  webview (`drawWithMermaid` in `media/preview.js`), PlantUML in a worker thread
+  (`src/plantUmlWorker.js`, the counterpart of `mdexplore-rust/src/script.rs`).
+  `applyRender` must not wait for diagrams: it shows placeholders, and
+  `fillInDiagrams` lets the page be painted between them. So nothing may depend
+  on their labels: `highlightCompat.js` and `searchCompat.js` leave them out, as
+  the Rust programs do. `tests/test_mdext_diagrams.py` checks this.
+- mdExt's page posts `ready` as the last thing its scripts do, and `renderSurface`
+  waits for it. VS Code gives earlier messages to a page that loads for longer than
+  200 ms before its scripts can receive them, and the preview would stay empty.
 - Embedded SVG normalization supplies XML namespace, missing font inheritance,
   and numeric viewBox dimensions when intrinsic dimensions are absent/relative.
   PDF preflight gives embedded SVG fences usable width and restores image styles

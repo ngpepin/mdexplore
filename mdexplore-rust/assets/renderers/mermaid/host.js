@@ -30,6 +30,19 @@ const themes = {
     noteBkgColor: '#f3f4f6', noteTextColor: '#111827', noteBorderColor: '#6b7280',
   },
 };
+// Slices of pies would otherwise have the almost equal colors of boxes. These
+// are the colors that mmdr gets in ../../../src/media.rs.
+const bright = '93c5fd 86efac fcd34d fca5a5 c4b5fd 67e8f9 fdba74 f9a8d4 a5b4fc bef264 5eead4 d8b4fe';
+const grays = 'e5e7eb 9ca3af d1d5db 6b7280 f3f4f6 b0b5bd c4c9d1 858c98 eceef1 a6acb6 dadde2 7a818d';
+for (const [name, slices, line, edge] of [
+  ['dark', bright, '#0f172a', '#94a3b8'], ['light', bright, '#f9fafb', '#334155'], ['print', grays, '#ffffff', '#6b7280'],
+]) {
+  slices.split(' ').forEach((color, index) => { themes[name][`pie${index + 1}`] = `#${color}`; });
+  Object.assign(themes[name], {
+    pieOpacity: '1', pieSectionTextColor: '#0f172a', pieStrokeColor: line, pieOuterStrokeColor: edge,
+    pieTitleTextColor: themes[name].textColor, pieLegendTextColor: themes[name].textColor,
+  });
+}
 globalThis.draw = (code, theme, now) => {
   state = 'busy';
   output = '';

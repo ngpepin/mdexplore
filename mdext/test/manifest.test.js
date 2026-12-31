@@ -9,6 +9,7 @@ const root = path.resolve(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const webviewSource = fs.readFileSync(path.join(root, 'src', 'webview.js'), 'utf8');
 const previewSource = fs.readFileSync(path.join(root, 'media', 'preview.js'), 'utf8');
+const highlightSource = fs.readFileSync(path.join(root, 'media', 'highlightCompat.js'), 'utf8');
 const previewCss = fs.readFileSync(path.join(root, 'media', 'preview.css'), 'utf8');
 
 test('contributes an editor-toolbar preview action and Markdown custom editor', () => {
@@ -49,9 +50,9 @@ test('bundled rendering assets exist', () => {
   const assets = [
     'media/mdexplor-icon.png',
     'python/pdf_export.py',
-    'media/vendor/mermaid.min.js',
+    '../mdexplore-rust/assets/renderers/mermaid/mermaid.min.js',
+    '../mdexplore-rust/assets/renderers/plantuml/plantuml.js',
     'media/vendor/tex-svg.js',
-    'vendor/plantuml/plantuml.jar',
     'bin/linux-x64/mmdr',
   ];
   for (const asset of assets) {
@@ -89,11 +90,8 @@ test('preview header replaces Source with a direct PDF creation control', () => 
   assert.match(previewSource, /restorePdfExportImages\(/);
   assert.match(previewSource, /document\.fonts\?\.ready/);
   assert.match(previewCss, /mdext-pdf-export-mode/);
-  assert.match(previewCss, /--vscode-editor-foreground: #111827/);
-  assert.match(previewCss, /--mdext-muted: #4b5563/);
-  assert.match(previewCss, /--mdext-border: #9ca3af/);
+  assert.match(previewCss, /--mdext-bg: #ffffff/);
   assert.match(previewCss, /\.mdext-pdf-export-mode \.markdown-body a/);
-  assert.match(previewCss, /\.mdext-pdf-export-mode \.markdown-body blockquote/);
   assert.match(previewCss, /--mdext-print-diagram-width/);
   assert.match(previewCss, /mdext-pdf-break-before/);
 });
@@ -160,7 +158,31 @@ test('diagram cards use direct SVG dimensions instead of transform-only scaling'
 });
 
 
-test('PDF callouts use an opaque light palette independent of the editor theme', () => {
-  assert.match(previewCss, /\.mdext-pdf-export-mode \.mdext-callout \{[\s\S]*?color: #111827 !important;[\s\S]*?background: #eff6ff !important;/);
-  assert.match(previewCss, /\.mdext-pdf-export-mode \.mdext-callout-warning \{ background: #fffbeb !important;/);
+test('PDFs have the light palette in every editor theme, with opaque callouts', () => {
+  assert.match(previewCss, /:where\(body:is\(\.vscode-dark, [^{]*:not\(\.mdext-pdf-export-mode\)\) \{/);
+  assert.match(previewCss, /\.mdext-pdf-export-mode \.mdext-callout \{ background: color-mix\([^;]*, #fff\); \}/);
+});
+
+test('pages, code and highlights have the colors of the Rust programs', () => {
+  const rust = (name) => fs.readFileSync(path.join(root, '..', 'mdexplore-rust', 'src', name), 'utf8');
+  const [style, preview, settings] = ['style.rs', 'preview.rs', 'settings.rs'].map(rust);
+  const [light, dark] = previewCss.split(':where(body:is(.vscode-dark');
+  const variable = (css, name) => new RegExp(`--mdext-${name}: #([0-9a-f]{6});`).exec(css)?.[1];
+  const inks = [...style.matchAll(/(Ink|Callout|Token)::(\w+) => pick\(0x(\w{6}), 0x(\w{6})\)/g)];
+  assert.equal(inks.length, 26);
+  for (const [, kind, ink, ...colors] of inks) {
+    const plain = { CodeBg: 'code-bg', Text: 'string' }[ink] || ink.toLowerCase();
+    const name = kind === 'Token' ? `code-${plain}` : plain;
+    assert.deepEqual([variable(light, name), variable(dark, name)], colors, `${kind}::${ink}`);
+  }
+  const highlighter = (name) => new RegExp(`ink\\("${name}", "([^"]+)"\\)`).exec(preview)[1];
+  const marker = (name) => new RegExp(`const ${name}: &str = "([^"]+)"`).exec(settings)[1];
+  for (const [name, color] of [
+    ['COLOR', highlighter('COLOR')], ['IMPORTANT_COLOR', highlighter('IMPORTANT_COLOR')],
+    ['IMPORTANT_TEXT_COLOR', highlighter('IMPORTANT_TEXT_COLOR')],
+    ['MARKER_COLOR', marker('NORMAL_MARKER')], ['IMPORTANT_MARKER_COLOR', marker('IMPORTANT_MARKER')],
+  ]) {
+    assert.ok(previewSource.includes(`PREVIEW_PERSISTENT_HIGHLIGHT_${name} = '${color}'`), name);
+    assert.ok(highlightSource.includes(`DEFAULT_${name} = '${color}'`), name);
+  }
 });

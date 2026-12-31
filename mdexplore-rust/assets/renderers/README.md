@@ -1,7 +1,8 @@
 # Diagram renderers
 
 These files are built into the executables (`src/renderers.rs`), so that the
-programs draw diagrams without Node.js, Java, Graphviz or the internet.
+programs draw diagrams without Node.js, Java, Graphviz or the internet. The build
+of mdExt copies the whole folder into the extension for Visual Studio Code.
 
 | Files | Version | From | Licence |
 | --- | --- | --- | --- |
@@ -39,5 +40,7 @@ in `Cargo.lock`.
 1. Replace the files above by those of the new package, with their licences.
 2. Change `Part::built_in` in `src/renderers.rs` and the table above.
 3. Run `cargo test`, and look at some diagrams of each kind.
+4. Change the versions in `mdext/README.md`, run `npm test` in `mdext/`, and look at
+   the diagrams in mdExt, too.
 
 For mmdr, run `cargo update -p mermaid-rs-renderer` and change `Part::built_in`.

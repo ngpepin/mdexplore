@@ -14,17 +14,19 @@
 - **Scroll sync:** when a source editor and mdExt preview are both visible, scrolling either one keeps the other aligned to the same approximate source line.
 - **In-preview search:** the header magnifier opens a search line that uses mdexplore-compatible query parsing and match highlighting, including `NEAR(...)` support.
 - **Preview selection copy:** select rendered preview text and right-click to choose **Copy Rendered Text** or **Copy Source Markdown**, matching mdexplore's preview copy choices. Rendered copy preserves the visible text; source copy uses the preview-to-source line mapping (with a source-text fallback) to copy the corresponding Markdown markup through VS Code's clipboard API.
-- **Persistent preview highlights:** the preview can add `Highlight` and `Highlight Important` ranges, stores them in `.mdexplore-highlighting.json`, and reapplies them when the document is previewed again.
-- **GitHub-flavoured Markdown:** tables, strikethrough, autolinks, task-list inputs, code fences, and syntax highlighting.
-- **MathJax:** inline and display TeX rendering using the bundled local MathJax runtime.
-- **Mermaid:** Rust-first rendering through the bundled Linux x64 `mmdr` binary, with the bundled Mermaid JavaScript runtime as fallback.
-- **R/J renderer toggle:** every Mermaid diagram can switch between cached Rust output (`R`) and JavaScript output (`J`) when Rust output is available.
+- **Persistent preview highlights:** the preview can add `Highlight` and `Highlight Important` ranges, stores them in `.mdexplore-highlighting.json`, and reapplies them when the document is previewed again. They are found again by their text after an edit, also when mdexplore or docexplore made them. Labels in diagrams are not counted for their place, as in docexplore. A symbolic link shares the highlights of its original, and saves use the same file lock as those programs. Opening a preview never rewrites the file.
+- **GitHub-flavoured Markdown:** tables, strikethrough, autolinks, task-list inputs, code fences, and syntax highlighting. A block without a language is colored only if it clearly looks like code.
+- **Colors of docexplore:** pages, callouts, code, highlights and their marks have the same light and dark colors as docexplore: dark pages are neutral dark gray, highlights cyan. mdExt takes the light or dark ones by the type of the VS Code theme.
+- **MathJax:** inline and display TeX rendering using the bundled local MathJax runtime. `$…$` and `$$…$$` are read before Markdown, so `_`, `*` and `\\` in a formula stay intact. Shell variables and prices such as `$HOME/a_b` or `$5` stay text, and a formula with an error shows its source.
+- **Mermaid:** drawn in the preview by the bundled official Mermaid 13, the same copy and colors as in docexplore. Diagrams follow a change of the theme, and PDFs use light ones in every theme. A mistake in a diagram is shown in its place.
+- **No waiting for diagrams:** the document appears at once, with placeholders for its Mermaid and PlantUML diagrams, and can be read, scrolled, searched and highlighted while they are drawn, those in view first. An edit only draws the diagrams that it changes. The search does not look into diagrams, as in docexplore.
+- **R/J renderer toggle:** on Linux x64, the first button of a Mermaid diagram draws it with the bundled `mmdr` instead (`R`), and with the official Mermaid again (`J`). `mmdr` runs only for diagrams that ask for it.
 - **Diagram controls:** Fit, zoom, pan buttons, Ctrl/Cmd+wheel zoom, and pointer-drag panning.
-- **PlantUML:** local SVG rendering through Java and the bundled PlantUML jar.
+- **PlantUML:** drawn by the bundled official PlantUML in its JavaScript version, without Java or the internet. The C4 macros are built in, also when a diagram includes them from GitHub. Diagrams have white paper in dark themes. As in docexplore, it has its own layout engine instead of Graphviz, and no `<math>`, `<latex>`, local or remote includes.
 - **Embedded SVG:** fenced `svg` blocks and standalone raw `<svg>...</svg>` blocks render as cached SVG images instead of source markup; unchanged SVG source reuses the in-process cache while edits generate a new cache entry.
 - **ChatGPT ATLAS cards:** supported exported cards recover vector charts, legends, captions, initial slider values, and progress bars in preview and PDF. Tables remain selectable text. Recovery uses a bounded data/arithmetic parser, never JavaScript execution; controls show their initial state and unsupported components retain the existing fallback. SVG normalization supplies missing intrinsic sizes and converts JSX-style attributes so charts print reliably.
-- **mdexplore-style callouts:** NOTE, TIP, IMPORTANT, WARNING, and CAUTION blocks.
-- **Images and links:** relative images are resolved through VS Code webview resource URIs; relative Markdown links can reopen in mdExt.
+- **mdexplore-style callouts:** NOTE, TIP, IMPORTANT, WARNING, and CAUTION blocks, and any other kind, such as `[!USER]` of ChatGPT exports, as a note with that title.
+- **Images and links:** relative images are resolved through VS Code webview resource URIs; relative Markdown links can reopen in mdExt, also those written as HTML. Dark line drawings without a background get white paper in dark themes.
 - **Tall screenshots (0.1.21):** ordinary images keep their aspect ratio and full source resolution, with display height capped at 70% of the preview viewport (up to 720 pixels) and five inches in PDFs. Older exports with raster images mislabeled as `application/octet-stream` are recognized by their file signatures. User callouts preserve images and text in the same paragraph.
 - **PDF creation:** the preview header includes a `PDF` button that waits for fonts and images, switches the rendered preview to PDF-safe layout, snapshots the already-rendered DOM, then hands that HTML to PySide6 Qt WebEngine's native `printToPdf` path. The resulting `<filename>.pdf` is written beside the Markdown source; if it exists, mdExt writes `<filename> (1).pdf`, `(2).pdf`, and so on using exclusive file creation without VS Code's print dialog and without html2canvas/jsPDF rasterization.
 - **Source navigation:** double-click rendered content with source-line metadata to reveal the corresponding source line.
@@ -58,13 +60,13 @@ The default preview shortcut is `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) while a 
 ## Settings
 
 - `mdExt.liveUpdateDelay`: live-preview debounce in milliseconds.
-- `mdExt.mermaidBackend`: `rust` or `javascript`.
+- `mdExt.mermaidBackend`: `javascript` (the official Mermaid, the default) or `rust` (`mmdr`).
 - `mdExt.plantUml.enabled`: enables local PlantUML rendering.
 - `mdExt.openRelativeMarkdownLinksIn`: opens relative Markdown links as source documents or mdExt custom editors.
 
 ## Platform notes
 
-The bundled `mmdr` executable targets **Linux x64**, matching mdexplore's current desktop platform. On other platforms, mdExt automatically uses Mermaid JavaScript. PlantUML requires a Java runtime in `PATH`.
+Mermaid and PlantUML run on every platform. The bundled `mmdr` executable is for **Linux x64**; elsewhere the button and the setting for it have no effect.
 
 ## Security model
 
@@ -80,9 +82,11 @@ MDEXPLORE_ATLAS_ARTIFACTS=/tmp/mdext-atlas-review PYTHONPATH=.. xvfb-run -a ../.
 
 This uses mdExt's scripts and PDF helper with a stub for VS Code messaging. It checks printed chart pixels, selectable text, caption pagination, table counts, and restoration of the preview after exporting.
 
+`tests.test_mdext_highlights` checks in the same way that saved highlights are found again.
+
 ## License
 
-MIT. Bundled third-party components retain their own upstream licenses.
+MIT. Bundled third-party components retain their own upstream licenses. The folder `vendor/renderers`, copied from `../mdexplore-rust/assets/renderers` by the build, holds Mermaid 13.0.0, PlantUML 1.2026.10 and C4-PlantUML 2.14.0 with their licenses; its `README.md` lists versions and credits. mdExt does not look for newer versions: take them over there, for docexplore and mdExt together.
 
 ## Fillable forms (0.1.18)
 

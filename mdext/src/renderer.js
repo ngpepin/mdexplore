@@ -7,56 +7,44 @@ const { normalizeDilMarkdown } = require('./dilMarkdown');
 const { renderKnownDilWidgets } = require('./dilWidgets');
 const taskLists = require('markdown-it-task-lists');
 const hljs = require('highlight.js');
+const { detectLanguage } = require('./codeLanguage');
 const sanitizeHtml = require('sanitize-html');
+const { installCallouts } = require('./callouts');
+const { installDollarMath } = require('./dollarMath');
+const { normalizeExportArtifacts } = require('./exportArtifacts');
 const { escapeHtml, sha1, textToBase64 } = require('./utils');
 
-const CALLOUTS = {
-  NOTE: ['note', 'ℹ', 'Note'],
-  TIP: ['tip', '✓', 'Tip'],
-  IMPORTANT: ['important', '!', 'Important'],
-  WARNING: ['warning', '⚠', 'Warning'],
-  CAUTION: ['caution', '⛔', 'Caution'],
-};
+// Tags whose content browsers do not show as text. GitHub and mdexplore write
+// such tags out, so that nothing of a pasted web page disappears.
+const HIDING_TAGS = 'script|style|title|textarea|xmp|iframe|noembed|noframes|plaintext';
+const HIDDEN_ELEMENT = new RegExp(`<(${HIDING_TAGS})(?=[\\s/>])[^>]*>[\\s\\S]*?</\\1\\s*>`, 'gi');
+const HIDING_TAG = new RegExp(`<(?=!doctype\\s|/?(?:${HIDING_TAGS})(?:[\\s/>]|$))`, 'gi');
 
-function installDollarMath(md) {
-  md.inline.ruler.before('escape', 'mdext_dollar_math', (state, silent) => {
-    const start = state.pos;
-    if (state.src[start] !== '$' || state.src[start + 1] === '$' || state.src[start - 1] === '\\') {
-      return false;
-    }
+// The title of a ChatGPT card, which has attributes, unlike that of a page.
+const CARD_TITLE = /<title(?=\s+[A-Za-z])[^>]*>([\s\S]*?)<\/title\s*>/gi;
 
-    const first = state.src[start + 1];
-    if (!first || /\s|\d/.test(first)) {
-      return false;
-    }
+function showHidingTags(html) {
+  return html.replace(CARD_TITLE, '<div><strong>$1</strong></div>').replace(HIDDEN_ELEMENT, (element) => escapeHtml(element)).replace(HIDING_TAG, '&lt;');
+}
 
-    let end = start + 1;
-    while ((end = state.src.indexOf('$', end)) >= 0) {
-      if (state.src[end - 1] === '\\') {
-        end += 1;
-        continue;
+/** Dashes and ellipses only: markdown-it would also turn the item `(c)` of a
+ * list into a copyright sign, and the path `../a` into `…/a`.
+ */
+function replaceDashesAndEllipses(state) {
+  for (const { type, children } of state.tokens) {
+    let inAutolink = false;
+    for (const token of type === 'inline' ? children : []) {
+      if (token.type === 'link_open' || token.type === 'link_close') {
+        inAutolink = token.type === 'link_open' && token.info === 'auto';
+      } else if (token.type === 'text' && !inAutolink) {
+        token.content = token.content
+          .replace(/(^|[^.])\.{3}(?![./\\])/g, '$1…')
+          .replace(/(^|[^-])---(?=[^-]|$)/gm, '$1—')
+          .replace(/(^|\s)--(?=\s|$)/gm, '$1–')
+          .replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, '$1–');
       }
-      if (state.src[end + 1] === '$' || /\s/.test(state.src[end - 1] || '')) {
-        end += 1;
-        continue;
-      }
-      break;
     }
-    if (end < 0) {
-      return false;
-    }
-
-    if (!silent) {
-      const token = state.push('mdext_math_inline', 'math', 0);
-      token.content = state.src.slice(start + 1, end);
-    }
-    state.pos = end + 1;
-    return true;
-  });
-
-  md.renderer.rules.mdext_math_inline = (tokens, index) => {
-    return `<span class="mdext-math-inline">\\(${escapeHtml(tokens[index].content)}\\)</span>`;
-  };
+  }
 }
 
 function createMarkdownRenderer() {
@@ -65,19 +53,23 @@ function createMarkdownRenderer() {
     linkify: true,
     typographer: true,
     highlight(code, language) {
-      const requested = String(language || '').trim();
+      const requested = String(language || '').trim() || detectLanguage(code);
       try {
-        if (requested && hljs.getLanguage(requested)) {
+        if (hljs.getLanguage(requested)) {
           return hljs.highlight(code, { language: requested, ignoreIllegals: true }).value;
         }
-        return hljs.highlightAuto(code).value;
       } catch {
-        return escapeHtml(code);
+        // Plain text is better than none.
       }
+      return escapeHtml(code);
     },
   }).enable(['table', 'strikethrough']);
-  md.use(taskLists, { enabled: true, label: true, labelAfter: true });
+  md.core.ruler.at('replacements', replaceDashesAndEllipses);
+  // Its labels would repeat the text of an item that has formatting in it.
+  md.use(taskLists, { enabled: true });
   installDollarMath(md);
+  installCallouts(md);
+  md.renderer.rules.html_inline = (tokens, index) => showHidingTags(tokens[index].content);
   return md;
 }
 
@@ -93,7 +85,7 @@ function addSourceLineMetadata(md) {
   };
 }
 
-function sanitizeRenderedMarkdown(body, atlas = false) {
+function sanitizeRenderedMarkdown(body, atlas = false, resolveSource = (source) => source) {
   const allowedStyles = { '*': {
     display: [/^(?:flex|grid)$/], 'flex-direction': [/^(?:row|column)$/],
     'grid-template-columns': [/^repeat\([1-6],\s*minmax\(0,\s*1fr\)\)$/],
@@ -103,6 +95,8 @@ function sanitizeRenderedMarkdown(body, atlas = false) {
     'justify-content': [/^center$/], 'flex-wrap': [/^wrap$/],
     flex: [/^1$/], left: [/^\d+(?:\.\d+)?%$/],
   } };
+  const size = [/^\d+(?:\.\d+)?(?:px|em|%)$/];
+  const cell = ['style', 'align', 'valign', 'width', 'colspan', 'rowspan', 'scope'];
   return sanitizeHtml(body, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       'img', 'details', 'summary', 'mark', 'kbd', 's', 'del', 'ins', 'sub', 'sup',
@@ -111,13 +105,42 @@ function sanitizeRenderedMarkdown(body, atlas = false) {
     allowedAttributes: {
       '*': ['class', 'id', 'title', 'aria-label', 'aria-pressed', 'role', 'tabindex', 'data-*', ...(atlas ? ['style'] : [])],
       a: ['href', 'title', 'data-mdext-href', 'data-mdext-external'],
-      img: ['src', 'alt', 'title', 'width', 'height', 'loading'],
+      img: ['src', 'alt', 'title', 'width', 'height', 'align', 'style', 'loading'],
       code: ['class'],
-      ol: ['start'],
+      ol: ['start', 'type', 'reversed'],
+      ...Object.fromEntries(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'caption', 'tr'].map((tag) => [tag, ['align']])),
+      table: ['align', 'width', 'style'],
+      th: cell,
+      td: cell,
+      col: ['span', 'width', 'style'],
+      colgroup: ['span', 'width'],
       input: ['type', 'checked', 'disabled'],
+      details: ['open'],
       button: ['type', 'aria-pressed', 'class', 'data-*'],
     },
-    ...(atlas ? { allowedStyles } : {}),
+    allowedStyles: atlas ? allowedStyles : {
+      th: { 'text-align': [/^(?:left|right|center)$/], width: size },
+      td: { 'text-align': [/^(?:left|right|center)$/], width: size },
+      table: { width: size },
+      img: { width: size, height: size, 'max-width': size },
+      col: { width: size },
+    },
+    // Pictures and links in HTML need the same care as those in Markdown.
+    transformTags: {
+      img: (tagName, attribs) => ({
+        tagName,
+        attribs: attribs.src ? { ...attribs, src: resolveSource(attribs.src) || attribs.src } : attribs,
+      }),
+      a: (tagName, attribs) => ({
+        tagName,
+        attribs: /^(?:(?:https?|mailto|tel):|(?!#|[a-z][a-z0-9+.-]*:).)/i.test(attribs.href || '') && !attribs['data-mdext-href']
+          ? { ...attribs, href: '#', 'data-mdext-href': attribs.href }
+          : attribs,
+      }),
+    },
+    // `<div />` is an empty element and `<Card />` hides nothing after it.
+    parser: { recognizeSelfClosing: true },
+    nonTextTags: ['script', 'style', 'textarea', 'noscript'],
     allowedSchemes: ['http', 'https', 'mailto', 'tel', 'data'],
     allowedSchemesByTag: {
       img: ['http', 'https', 'data'],
@@ -127,20 +150,7 @@ function sanitizeRenderedMarkdown(body, atlas = false) {
   });
 }
 
-function transformCallouts(body) {
-  return body.replace(
-    /<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\r\n<]*)(?:\r?\n)?([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
-    (_match, blockAttrs, pAttrs, type, customTitle, firstParagraph, rest) => {
-      const [cssKind, icon, defaultTitle] = CALLOUTS[String(type).toUpperCase()] || CALLOUTS.NOTE;
-      const title = String(customTitle || '').trim() || defaultTitle;
-      return `<aside class="mdext-callout mdext-callout-${cssKind}"${blockAttrs}>` +
-        `<div class="mdext-callout-title"><span class="mdext-callout-icon">${icon}</span>${escapeHtml(title)}</div>` +
-        `<div class="mdext-callout-content">${firstParagraph.trim() ? `<p${pAttrs}>${firstParagraph}</p>` : ''}${rest}</div></aside>`;
-    },
-  );
-}
-
-function embeddedSvgShell({ dataUri, error, lineStart, lineEnd }) {
+function embeddedSvgShell({ dataUri, error, source, lineStart, lineEnd }) {
   const lineAttrs = Number.isInteger(lineStart) && Number.isInteger(lineEnd)
     ? ` data-md-line-start="${lineStart}" data-md-line-end="${lineEnd}"`
     : '';
@@ -149,27 +159,19 @@ function embeddedSvgShell({ dataUri, error, lineStart, lineEnd }) {
       `<img class="mdext-embedded-svg" src="${dataUri}" alt="Embedded SVG image">` +
       '</div>';
   }
-  return `<div class="mdext-svg-error"${lineAttrs}>${escapeHtml(error || 'Embedded SVG rendering failed.')}</div>`;
+  return `<div class="mdext-svg-error"${lineAttrs}>${escapeHtml(error || 'Embedded SVG rendering failed.')}` +
+    `${source ? `<pre><code class="language-svg">${escapeHtml(source)}</code></pre>` : ''}</div>`;
 }
 
-function diagramShell({ id, kind, source, renderedSvg, renderer, error }) {
-  const rustSvgB64 = renderedSvg ? textToBase64(renderedSvg) : '';
-  const sourceB64 = textToBase64(source);
-  const rendererLabel = kind === 'mermaid' ? (renderer === 'rust' ? 'R' : 'J') : '';
-  const toggle = kind === 'mermaid'
-    ? `<button class="diagram-button renderer-toggle" title="Toggle Rust/JavaScript renderer" ${rustSvgB64 ? '' : 'data-rust-unavailable="1"'}>${rendererLabel}</button>`
+/** The frame of a diagram, which the page draws or lets the extension draw. */
+function diagramShell({ id, kind, source, renderer, choice }) {
+  const toggle = choice
+    ? `<button class="diagram-button renderer-toggle">${renderer === 'rust' ? 'R' : 'J'}</button>`
     : '';
-  const content = renderedSvg
-    ? renderedSvg
-    : kind === 'mermaid'
-      ? '<div class="diagram-loading">Rendering Mermaid…</div>'
-      : `<div class="diagram-error">${escapeHtml(error || 'Diagram rendering failed.')}</div>`;
-  const errorNote = error
-    ? `<div class="diagram-notice" title="${escapeHtml(error)}">${escapeHtml(error)}</div>`
-    : '';
+  const content = `<div class="diagram-loading">Rendering ${kind === 'mermaid' ? 'Mermaid' : 'PlantUML'}…</div>`;
 
   return `<section class="diagram-shell ${kind}-shell" data-diagram-id="${id}" data-kind="${kind}" ` +
-    `data-renderer="${renderer}" data-source-b64="${sourceB64}" data-rust-svg-b64="${rustSvgB64}">` +
+    `data-renderer="${renderer}" data-source-b64="${textToBase64(source)}">` +
     `<div class="diagram-toolbar">${toggle}` +
     '<button class="diagram-button fit-button">Fit</button>' +
     '<button class="diagram-button zoom-out-button" aria-label="Zoom out">−</button>' +
@@ -179,7 +181,7 @@ function diagramShell({ id, kind, source, renderedSvg, renderer, error }) {
     '<button class="diagram-button pan-up-button" aria-label="Pan up">↑</button>' +
     '<button class="diagram-button pan-down-button" aria-label="Pan down">↓</button>' +
     '<span class="diagram-zoom-label">100%</span></div>' +
-    `${errorNote}<div class="diagram-viewport" tabindex="0"><div class="diagram-canvas">${content}</div></div></section>`;
+    `<div class="diagram-viewport" tabindex="0"><div class="diagram-canvas">${content}</div></div></section>`;
 }
 
 /** Extract standalone SVGs even inside a custom HTML wrapper such as <box>.
@@ -276,8 +278,7 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
     return defaultFence(tokens, index, options, env, self);
   };
 
-  const defaultHtmlBlock = md.renderer.rules.html_block || ((tokens, index) => tokens[index].content);
-  md.renderer.rules.html_block = (tokens, index, options, env, self) => {
+  md.renderer.rules.html_block = (tokens, index) => {
     const token = tokens[index];
     const source = String(token.content || '').trim();
     if (/^<svg\b/i.test(source) && /<\/svg\s*>$/i.test(source)) {
@@ -287,7 +288,7 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
       embeddedSvgs.push({ id, source, lineStart, lineEnd });
       return `<div class="mdext-svg-placeholder" data-svg-placeholder="${id}"></div>`;
     }
-    return defaultHtmlBlock(tokens, index, options, env, self);
+    return showHidingTags(token.content);
   };
 
   const defaultImage = md.renderer.rules.image;
@@ -301,6 +302,17 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
         token.attrs[srcIndex][1] = resolved;
       }
       token.attrSet('loading', 'lazy');
+      const lineOf = (from, step) => {
+        const line = [];
+        for (let at = from + step; tokens[at] && !['softbreak', 'hardbreak'].includes(tokens[at].type); at += step) {
+          line.push(tokens[at]);
+        }
+        return line;
+      };
+      // A picture between words, or a row of badges, stays in its line.
+      if ([...lineOf(index, -1), ...lineOf(index, 1)].some((other) => other.type === 'image' || other.content.trim())) {
+        token.attrJoin('class', 'mdext-inline-picture');
+      }
     }
     return defaultImage(tokens, index, options, env, self);
   };
@@ -321,58 +333,39 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
 
   const forms = prepareForms(String(markdown || ''));
   const cards = [];
-  const cardSource = renderAtlasCards(forms.source, source => {
+  const cardSource = renderAtlasCards(normalizeExportArtifacts(forms.source), source => {
     // Static recovered cards have their own light surface in either VS Code theme.
     const result = diagramRenderers.renderEmbeddedSvg(source.replace(/<svg\b([^>]*)>/, (tag, attributes) =>
       /\scolor\s*=/.test(attributes) ? tag : `<svg color="#222"${attributes}>`));
-    return embeddedSvgShell(result);
+    return embeddedSvgShell({ ...result, source });
   }, source => md.renderInline(source), card => {
     const id = `atlas-${cards.length}-${sha1(card).slice(0, 12)}`;
     cards.push({ id, body: sanitizeRenderedMarkdown(card, true) });
     return `<div data-atlas-placeholder="${id}"></div>`;
   });
   let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(cardSource), embeddedSvgs)));
-  body = transformCallouts(body);
 
   for (const embeddedSvg of embeddedSvgs) {
     const result = typeof diagramRenderers?.renderEmbeddedSvg === 'function'
       ? diagramRenderers.renderEmbeddedSvg(embeddedSvg.source)
       : { dataUri: '', error: 'Embedded SVG renderer is unavailable.' };
     const placeholder = `<div class="mdext-svg-placeholder" data-svg-placeholder="${embeddedSvg.id}"></div>`;
-    body = body.replace(placeholder, embeddedSvgShell({
+    body = body.replace(placeholder, () => embeddedSvgShell({
       ...embeddedSvg,
       dataUri: result.dataUri,
       error: result.error,
     }));
   }
 
-  body = sanitizeRenderedMarkdown(body);
+  body = sanitizeRenderedMarkdown(body, false, (source) => resolveAsset(documentPath, source));
   for (const card of cards) {
-    body = body.replace(`<div data-atlas-placeholder="${card.id}"></div>`, card.body);
+    body = body.replace(`<div data-atlas-placeholder="${card.id}"></div>`, () => card.body);
   }
 
-  const rendered = await Promise.all(diagrams.map(async (diagram) => {
-    if (diagram.kind === 'mermaid') {
-      const result = await diagramRenderers.renderMermaid(diagram.source);
-      return {
-        ...diagram,
-        renderedSvg: result.svg,
-        renderer: result.renderer,
-        error: result.error,
-      };
-    }
-    const result = await diagramRenderers.renderPlantUml(diagram.source);
-    return {
-      ...diagram,
-      renderedSvg: result.svg,
-      renderer: 'plantuml',
-      error: result.error,
-    };
-  }));
-
-  for (const diagram of rendered) {
+  for (const diagram of diagrams) {
     const placeholder = `<div class="mdext-diagram-placeholder" data-diagram-placeholder="${diagram.id}"></div>`;
-    body = body.replace(placeholder, diagramShell(diagram));
+    const renderer = diagram.kind === 'mermaid' ? diagramRenderers.mermaidChoice() : { renderer: 'plantuml' };
+    body = body.replace(placeholder, () => diagramShell({ ...diagram, ...renderer }));
   }
 
   body = finishForms(body, forms);
@@ -381,6 +374,5 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
 
 module.exports = {
   renderMarkdown,
-  transformCallouts,
   diagramShell,
 };
