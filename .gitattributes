@@ -1,0 +1,10 @@
+# What GitHub counts for the languages of this repository.
+
+# Tests are not counted, in any language.
+/tests/** -linguist-detectable
+/mdexplore-python/tests/** -linguist-detectable
+/mdexplore-rust/tests/** -linguist-detectable
+/mdext/test/** -linguist-detectable
+
+# A changed copy of another project, ChatGPT Exporter.
+/assets/Tampermonkey/** linguist-vendored
