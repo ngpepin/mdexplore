@@ -20,6 +20,8 @@ coverage.xml
 
 # Build and packaging output
 build/
+/target/
+/bin/
 *.egg-info/
 .eggs/
 mdext/node_modules/
@@ -32,8 +34,6 @@ mdext/*.vsix
 *.pid
 *.core
 core.*
-.mdexplore-colors.json
-.pdfexplore-views.json.lock
 tmp*cacert.pem
 
 # Editors and OS junk
@@ -62,13 +62,13 @@ test
 mermaid-rs-renderer
 LOC.sh
 pdfexplore/vendor/pdfjs
-vendor/marktext/marktext-linux-0.18.8.deb
+mdexplore-python/vendor/marktext/marktext-linux-0.18.8.deb
 
-vendor/fastbase64/images
-vendor/fastbase64/benchmarks
-vendor/fastbase64/results
-vendor/fastbase64/tests
-vendor/fastbase64/benchmarkscript.sh
+mdexplore-python/vendor/fastbase64/images
+mdexplore-python/vendor/fastbase64/benchmarks
+mdexplore-python/vendor/fastbase64/results
+mdexplore-python/vendor/fastbase64/tests
+mdexplore-python/vendor/fastbase64/benchmarkscript.sh
 .venv-container-test
 .venv-container/
 .system-libs
@@ -77,7 +77,6 @@ bugs
 .local
 mdext/vendor
 mdext/bin/linux-x64
-.mdexplore-highlighting.json
 .COURSE.binoculars
 .loupe
 mdext/.tmp
@@ -88,14 +87,17 @@ node-compile-cache
 # Per-directory user state written next to the user's documents.
 # These name private files and can contain note/highlight text, so they must
 # never be committed. Patterns are unanchored to match at any depth.
-.mdexplore-views.json
-.pdfexplore-views.json
+.mdexplore-*.json
+.mdexplore-*.json.lock
+.pdfexplore-*.json
+.pdfexplore-*.json.lock
 .mdexplore.cfg
 .pdfexplore.cfg
+.docexplore.cfg
 .mdexplore-test.cfg
-.mdexplore-views.json.lock
 .mdexplore.cfg.lock
 .pdfexplore.cfg.lock
+.docexplore.cfg.lock
 *.preedit.md
 copilot_exports/
 
@@ -103,25 +105,19 @@ copilot_exports/
 playwright_chromiumdev_profile-*
 playwright-artifacts-*
 
-# Retain opt-in form regression tests alongside the extension.
+# The tests of the extension, unlike the other folders called "test".
 !mdext/test/
-mdext/test/*
-# Retain the SVG renderer regression suite.
-!mdext/test/renderer.test.js
-!mdext/test/atlas.test.js
-!mdext/test/integration/atlasWebview.js
-!mdext/test/formFields.test.js
-!mdext/test/manifest.test.js
-!mdext/test/integration/
-!mdext/test/integration/forms.js
-
-!mdext/test/formInsertion.test.js
-!mdext/test/integration/insertionWebview.js
 SECURITY.md
-ISSUES-RESOLUTIONS.md
 ISSUES-RESOLUTIONS.md
 
 # Local issue investigation files
 /issues/
 
-!mdext/test/pdfOutput.test.js
+# Of use only on the computer of the author, or made again by the programs.
+/IGNORED.md
+/chatgpt-exporter
+/mdexplore.code-workspace
+/hiker-climbing-*.webp
+/mdexplore-python/fastbase64-adaptive.json
+/mdexplore-python/sort-descending.svg
+/mdext/dist/

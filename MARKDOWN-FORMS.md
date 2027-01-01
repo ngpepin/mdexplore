@@ -1,4 +1,17 @@
-# Fillable Markdown in mdexplore and mdext
+# Fillable fields and checkboxes in Markdown
+
+This works in the Markdown mode of docexplore, in mdexplore (Rust and Python) and in the mdExt preview for Visual Studio Code. All of them read and write the same markers, so a form made in one can be filled in with another.
+
+| To do this | Do that |
+|---|---|
+| Fill in a field | Click the gray area, type, **Save** (Enter; Ctrl/Cmd+Enter in notes of several lines) |
+| Tick a checkbox of a form | Click it; it is saved at once |
+| Add a field or checkbox | Select the text it should follow, right-click, **Add text field** or **Add checkbox** |
+| Add one in a new table column | Select text in a table cell, right-click, **Add … in new column** |
+| Write a form by hand | See [Authoring regions](#authoring-regions) |
+| Go back to the original | It is in `name.preedit.md`, beside the document |
+
+An ordinary task list item (`- [ ] text`) is shown as a checkbox but cannot be clicked. Put `mdform:check` markers around it to make it one that can.
 
 Markdown previews remain read-only except for explicitly marked form regions and user-invoked insertion of new controls. Gray backgrounds with dashed borders identify editable values. Empty fields show a smaller **Click to fill in** placeholder; saved values use the normal document type size. Click a gray value, type, then **Save** or **Cancel**; checkboxes save as soon as they are toggled. Tab and Enter work with the controls. Ctrl/Cmd+Enter saves multiline notes. Escape cancels an open editor.
 
@@ -55,18 +68,18 @@ Use `____` for an empty answer. Fields store **plain text**: Markdown punctuatio
 ## Save behavior and limits
 
 - Each value edit changes only the requested region; a checkbox toggle changes only its `[ ]`/`[x]` character. Explicit insertion adds a region and, when requested, a full table column. Surrounding content, line endings and UTF-8 BOM are preserved.
-- Saving a field or toggling a checkbox preserves that control's position in the preview viewport, including when mdext rerenders after its file watcher observes the save.
-- Both hosts check the original source hash, unique field ID and field type. Duplicate, nested or unmatched markers disable form editing for the document. Never rename IDs while a form is open.
+- Saving a field or toggling a checkbox preserves that control's position in the preview viewport, including when the preview is drawn again or mdext rerenders after its file watcher observes the save.
+- Every host checks the original source hash, unique field ID and field type. Duplicate, nested or unmatched markers disable form editing for the document. Never rename IDs while a form is open.
 - A changed file is rejected rather than overwritten. A failed text save keeps the draft in its editor: copy it, cancel, refresh, review the current file and try again. Preview refresh is deferred while an editor is open. Unsaved drafts are not persisted across app shutdown or webview disposal.
 - mdext requires a trusted VS Code workspace, a local file and no unsaved changes in that file's source editor. Save or discard source edits before using the form. Source editor undo is not a form-save history; use the backup to recover the original.
 - The hosts share an exclusive `.mdform.lock`, make the backup before changing the source and replace the source through a temporary file in the same directory. Failed saves leave the original intact. External editors do not honor this lock; avoid editing the same document simultaneously in other applications.
-- A leftover lock after a crash blocks saves. Confirm neither host is saving, then remove that document's `.mdform.lock`. Never remove another active writer's lock.
+- A leftover lock after a crash blocks saves. Confirm that no program is saving, then remove that document's `.mdform.lock`. Never remove another active writer's lock.
 - Read-only folders or backup failures produce an error. Existing backups are never overwritten. Symlink/invalid backup targets are rejected.
-- Exported PDFs show saved field values. Editor dialogs and gray affordances are hidden in print. PDFs are snapshots, not new fillable PDFs.
+- Exported PDFs show saved field values. Fields without an answer show a line to write on in the Rust programs and in mdext; the Python program prints their placeholder. Editor dialogs and gray affordances are hidden in print. PDFs are snapshots, not new fillable PDFs. The PDF viewers of this project do not fill in the form fields of PDF files, either.
 
 ## User acceptance test
 
-Use a **copy** of `CRA-Call-Script-Kashana-Indromohan.md` from the insolvency repository for practice so fictional results never enter the actual call record.
+Use a **copy** of a document with form fields for practice, such as a call script, so fictional results never enter the actual record.
 
 1. In VS Code, reload after installing mdext 0.1.18. Open the copy with **mdExt Markdown Preview**. In desktop mdexplore, restart and open the same copy.
 2. Scroll to **Call results**. Confirm response cells, checkboxes and the notes area are gray; the read-aloud script and financial figures are ordinary text.
@@ -81,9 +94,9 @@ The automated tests use temporary documents only. They do not record a real call
 
 ## Maintenance
 
-`mdexplore_app/form_fields.py` and `mdext/src/formFields.js` implement the same grammar and save contract; their companion `form_insertion.py` / `formInsertion.js` modules implement selection and table insertion. Keep both in step. `assets/js/preview/form_fields.js` is the shared UI source; the mdext build copies it to `mdext/media/formFields.js`. Do not edit the generated copy independently. Qt uses a narrow QWebChannel bridge; mdext uses webview messages with host-side validation.
+`mdexplore-python/mdexplore_app/form_fields.py` and `mdext/src/formFields.js` implement the same grammar and save contract; their companion `form_insertion.py` / `formInsertion.js` modules implement selection and table insertion. `mdexplore-rust/src/forms.rs` and `insertion.rs` are the same for the Rust programs, docexplore included. Keep all three in step. `assets/js/preview/form_fields.js` is the shared UI source; the mdext build copies it to `mdext/media/formFields.js`. Do not edit the generated copy independently. Qt uses a narrow QWebChannel bridge; mdext uses webview messages with host-side validation.
 
-Tests: Python `test_form_fields.py` and real Chromium `test_form_preview.py`; Node `mdext/test/formFields.test.js`. Run the full preview regression suite after renderer/UI changes. Preserve pagination, source-line metadata, search and highlighting behavior.
+Tests: Rust `mdexplore-rust/tests/forms.rs`, which compares with results of the Python code, and `src/app_tests.rs`, which fills in a form in the whole window; Python `test_form_fields.py` and real Chromium `test_form_preview.py`; Node `mdext/test/formFields.test.js`. Run the full preview regression suite after renderer/UI changes. Preserve pagination, source-line metadata, search and highlighting behavior.
 
 
 ## Validation record — September 24, 2026

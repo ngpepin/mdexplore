@@ -1,16 +1,24 @@
-.hljs { color: var(--vscode-editor-foreground); background: transparent; }
-.hljs-comment, .hljs-quote { color: var(--vscode-descriptionForeground); font-style: italic; }
-.hljs-keyword, .hljs-selector-tag, .hljs-subst { color: var(--vscode-debugTokenExpression-name, #c586c0); }
-.hljs-number, .hljs-literal, .hljs-variable, .hljs-template-variable, .hljs-tag .hljs-attr { color: var(--vscode-debugTokenExpression-number, #b5cea8); }
-.hljs-string, .hljs-doctag { color: var(--vscode-debugTokenExpression-string, #ce9178); }
-.hljs-title, .hljs-section, .hljs-selector-id { color: var(--vscode-symbolIcon-functionForeground, #dcdcaa); font-weight: 700; }
-.hljs-type, .hljs-class .hljs-title { color: var(--vscode-symbolIcon-classForeground, #4ec9b0); }
-.hljs-tag, .hljs-name, .hljs-attribute { color: var(--vscode-symbolIcon-keyForeground, #569cd6); }
-.hljs-regexp, .hljs-link { color: var(--vscode-textLink-foreground, #3794ff); }
-.hljs-symbol, .hljs-bullet { color: var(--vscode-symbolIcon-enumeratorForeground, #d7ba7d); }
-.hljs-built_in, .hljs-builtin-name { color: var(--vscode-symbolIcon-methodForeground, #4ec9b0); }
-.hljs-meta { color: var(--vscode-symbolIcon-operatorForeground, #9cdcfe); }
-.hljs-deletion { background: color-mix(in srgb, var(--vscode-diffEditor-removedTextBackground, #ff000033) 65%, transparent); }
-.hljs-addition { background: color-mix(in srgb, var(--vscode-diffEditor-insertedTextBackground, #00ff0033) 65%, transparent); }
+/* The colors of the Rust programs, which are set in ../preview.css. */
+.hljs { color: inherit; background: transparent; }
+/* Names have no class of their own. */
+pre > code:has([class^="hljs-"]) { color: var(--mdext-code-name); }
+.hljs-comment, .hljs-quote { color: var(--mdext-code-comment); font-style: italic; }
+.hljs-keyword, .hljs-literal, .hljs-type { color: var(--mdext-code-keyword); font-weight: 600; }
+.hljs-name, .hljs-selector-tag, .hljs-tag { color: var(--mdext-code-tag); }
+.hljs-variable, .hljs-template-variable, .hljs-params, .hljs-property { color: var(--mdext-code-name); }
+.hljs-string, .hljs-regexp, .hljs-code, .hljs-link { color: var(--mdext-code-string); }
+.hljs-char.escape_, .hljs-subst { color: var(--mdext-code-escape); font-weight: 600; }
+.hljs-number { color: var(--mdext-code-number); }
+.hljs-title, .hljs-title.function_, .hljs-selector-id { color: var(--mdext-code-function); font-weight: 600; }
+.hljs-title.class_, .hljs-title.class_.inherited__, .hljs-section { color: var(--mdext-code-class); font-weight: 600; }
+.hljs-built_in, .hljs-builtin-name, .hljs-variable.language_ { color: var(--mdext-code-builtin); }
+.hljs-attr, .hljs-attribute, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-pseudo { color: var(--mdext-code-attribute); }
+.hljs-meta, .hljs-doctag { color: var(--mdext-code-decorator); font-weight: 600; }
+.hljs-symbol, .hljs-bullet, .hljs-variable.constant_ { color: var(--mdext-code-constant); }
+.hljs-operator { color: var(--mdext-code-operator); }
+.hljs-punctuation { color: var(--mdext-code-punctuation); }
+.hljs-tag .hljs-punctuation { color: inherit; }
+.hljs-deletion { background: rgba(239, 68, 68, 0.22); }
+.hljs-addition { background: rgba(34, 197, 94, 0.2); }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 700; }

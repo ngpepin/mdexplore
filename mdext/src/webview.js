@@ -20,7 +20,9 @@ function getWebviewHtml(webview, context) {
   const atlasStyle = resourceUri(webview, context, 'media', 'atlas.css');
   const dilWidgetStyle = resourceUri(webview, context, 'media', 'dilWidgets.css');
   const highlightStyle = resourceUri(webview, context, 'media', 'vendor', 'highlight.css');
-  const mermaidScript = resourceUri(webview, context, 'media', 'vendor', 'mermaid.min.js');
+  const mermaidScript = resourceUri(webview, context, 'vendor', 'renderers', 'mermaid', 'mermaid.min.js');
+  // Only for its table `themes`: the colors of the diagrams in the Rust programs.
+  const mermaidThemes = resourceUri(webview, context, 'vendor', 'renderers', 'mermaid', 'host.js');
   const mathJaxScript = resourceUri(webview, context, 'media', 'vendor', 'tex-svg.js');
   const csp = [
     "default-src 'none'",
@@ -45,17 +47,16 @@ function getWebviewHtml(webview, context) {
     window.MathJax = {
       startup: { typeset: false },
       tex: {
-        // The Markdown renderer classifies $...$ math and emits explicit
-        // \\(...\\) delimiters. Do not let MathJax rescan ordinary currency
-        // dollar signs as TeX delimiters.
+        // The Markdown renderer finds the formulas and emits explicit
+        // delimiters. Do not let MathJax rescan prices and scripts, where
+        // $$ is the number of a process, for dollar signs.
         inlineMath: [['\\\\(', '\\\\)']],
-        displayMath: [['\\\\[', '\\\\]'], ['$$', '$$']]
+        displayMath: [['\\\\[', '\\\\]']]
       },
       svg: { fontCache: 'global', scale: 1.05 },
       options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
     };
   </script>
-  <script nonce="${scriptNonce}" src="${mermaidScript}"></script>
   <script nonce="${scriptNonce}" src="${mathJaxScript}"></script>
   <title>mdExt</title>
 </head>
@@ -112,6 +113,8 @@ function getWebviewHtml(webview, context) {
   <script nonce="${scriptNonce}" src="${formScript}"></script>
   <script nonce="${scriptNonce}" src="${dilWidgetScript}"></script>
   <script nonce="${scriptNonce}" src="${previewScript}"></script>
+  <script nonce="${scriptNonce}" src="${mermaidScript}"></script>
+  <script nonce="${scriptNonce}" src="${mermaidThemes}"></script>
 </body>
 </html>`;
 }

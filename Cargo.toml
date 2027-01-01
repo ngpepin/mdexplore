@@ -1,0 +1,42 @@
+[package]
+name = "docexplore"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Markdown and PDF explorer: mdexplore and pdfexplore in one window"
+
+[lib]
+name = "docexplore"
+path = "src/lib.rs"
+
+[[bin]]
+name = "docexplore"
+path = "src/main.rs"
+
+[dependencies]
+mdexplore-rust = { path = "mdexplore-rust" }
+pdfexplore-rust = { path = "pdfexplore-rust" }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "clipboard", "links"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["eframe"] }
+tempfile = "3"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+# Its self-checks reject diagrams that the release build draws.
+[profile.dev.package.mermaid-rs-renderer]
+opt-level = 3
+debug = false
+debug-assertions = false
+
+[profile.release]
+lto = "thin"
+strip = true

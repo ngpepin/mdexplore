@@ -1,5 +1,8 @@
 # pdfexplore Notes
 
+These notes are about the Python program. [AGENTS.md](../AGENTS.md) at the root has the
+layout of the repository, whose main program is docexplore, in Rust.
+
 ## Mission
 
 - Keep `pdfexplore` read-only for source PDFs; persist only sidecar metadata.
@@ -32,6 +35,11 @@ The system should feel predictable under stress: opening a new root, expanding f
 - Metadata durability invariant:
     - Highlight and view metadata must survive file switches, refreshes, and restarts.
     - Missing/invalid sidecars must never crash or block browsing.
+- Document identity invariant:
+    - A symlinked PDF is the same document as its target. Every per-file sidecar
+        entry (colors, views, highlights, notes) belongs in the target's
+        directory, and link rows show the target's color and badges even when
+        the target lies outside the active root.
 - Badge continuity invariant:
     - Cache, view, and highlight badges must remain coherent across search updates,
         tree changes, and document switches.
@@ -96,7 +104,7 @@ runtime settings in `pdfexplore.settings.json`.
 ### Sidecars
 
 - Keep generic sidecar coordination in
-  `mdexplore_app/file_coordination.py`.
+  `mdexplore-python/mdexplore_app/file_coordination.py`.
 - `.pdfexplore-colors.json`, `.pdfexplore-views.json`, and
   `.pdfexplore-highlighting.json` use stable `<sidecar>.lock` companions and
   process-unique temporary files followed by atomic replacement.
@@ -489,7 +497,8 @@ Recommended validation sequence:
 
 ## Change Boundaries
 
-- Keep generic tree rendering logic in shared `mdexplore_app` when possible.
+- Keep generic tree rendering logic in shared `mdexplore_app` (in
+  `mdexplore-python/`) when possible.
 - Keep PDF-specific orchestration in `pdfexplore/app.py` and `pdfexplore/workers.py`.
 - Keep viewer bridge-specific behavior in JS bridge surface, not scattered widget callbacks.
 

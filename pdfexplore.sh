@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="${SCRIPT_DIR}/.venv"
-REQUIREMENTS_FILE="${SCRIPT_DIR}/requirements.txt"
+REQUIREMENTS_FILE="${SCRIPT_DIR}/mdexplore-python/requirements.txt"
 REQ_HASH_FILE="${VENV_DIR}/.requirements.sha256"
 LOG_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/pdfexplore"
 BOOTSTRAP_LOCK_FILE="${LOG_DIR}/bootstrap.lock"

@@ -1,0 +1,344 @@
+# mdexplore User Guide
+
+This guide explains `mdexplore` through practical workflows instead of just listing features.
+It describes the Python program in this folder. Most of it also holds for
+[docexplore](../README.md), the Rust program at the root of the repository that shows
+Markdown and PDF files in one window; [PARITY.md](../mdexplore-rust/PARITY.md) lists the
+differences.
+
+If you want installation or developer-level internals, use `README.md` and `DEVELOPERS-AGENTS.md`.
+
+## Who This Is For
+
+Use this guide if you want to:
+
+- browse large Markdown folders quickly,
+- search notes with more than simple keyword matching,
+- keep multiple reading positions in one long file,
+- highlight and copy selected files/text for sharing,
+- export reliable PDFs from rendered markdown.
+
+## Quick Start (2 Minutes)
+
+From the folder `mdexplore-python` of the repository:
+
+```bash
+./mdexplore.sh
+```
+
+Or open a specific folder:
+
+```bash
+./mdexplore.sh /path/to/notes
+```
+
+What to expect:
+
+- Left pane: directory tree (`.md` files + folders).
+- Right pane: rendered preview.
+- Top controls: `Recent`, `^`, `Refresh`, `PDF`, `Add View`, `Edit`, copy controls, search box.
+- First launch on a fresh cache may be slower while startup icon assets are generated; later launches reuse `~/.cache/mdexplore/icon-cache`.
+
+Screen mockup:
+
+![Quick Start screen mockup][mockup-quick-start]
+
+## Core Concept: Effective Root
+
+Many actions depend on the **effective root** (the active scope).
+
+- Selecting a directory makes that directory the effective root.
+- Selecting a file makes that file’s parent directory the effective root.
+- The window title shows the current effective root.
+- Search uses visible files in the current tree state and updates as scope changes.
+- In the tree, the effective-root directory label is bold aqua blue when idle.
+- If active search has hits under that scope, the effective-root label switches
+  to yellow and shows a hit-count pill (`1..99`, then `++`).
+
+## Tutorial 1: Browse and Open Files Fast
+
+Use case: you are exploring an unfamiliar notes tree.
+
+1. Launch `mdexplore` on the target folder.
+2. Expand folders in the left tree.
+3. Click a markdown file to load preview.
+4. Use `Refresh` if files were added/removed externally.
+5. Use `^` to move up one directory level.
+
+Tips:
+
+- `F5` is the same as `Refresh`.
+- `Edit` opens the selected file in MarkText (`/usr/bin/marktext`).
+
+## Tutorial 2: Find the Right File with Search
+
+Use case: “find where I discussed a specific topic or phrase”.
+
+1. Type into `Search and highlight:`.
+2. Wait for debounce (~3 seconds), or press `Enter` to run immediately.
+3. Matching files become bold+italic in the tree.
+4. Filename-term matches are shown in yellow text.
+5. Open a matched file to see in-preview highlighted hits.
+6. Click the field’s `X` to clear search and remove match formatting.
+
+Screen mockup:
+
+![Search workflow mockup][mockup-search]
+
+Query examples:
+
+```text
+backup strategy
+"NVMe enclosure"
+'Exact Case'
+alpha AND beta
+OR(mermaid, plantuml)
+NEAR("error code", timeout)
+```
+
+Notes:
+
+- Unquoted and double-quoted terms are case-insensitive.
+- Single-quoted terms are case-sensitive.
+- `NEAR(...)` requires all listed terms to occur within the configured window.
+- Search is always evaluated against files currently visible in the tree, so
+  expanding/collapsing folders during active search updates match results.
+
+## Tutorial 3: Keep Multiple Reading Positions (Views)
+
+Use case: one long file, multiple sections you jump between.
+
+1. Open a long file.
+2. Scroll to section A, click `Add View`.
+3. Scroll to section B, click `Add View` again.
+4. Switch tabs to jump between saved positions.
+5. Right-click a tab to assign a custom label.
+6. Use `Return to beginning` on labeled tabs as needed.
+
+Screen mockup:
+
+![Views and scroll restore mockup][mockup-views]
+
+What persists:
+
+- Multi-view state is saved in `.mdexplore-views.json`.
+- Reopening the same file restores its saved views.
+
+## Tutorial 4: Highlight What Matters
+
+### A) File-level highlights in tree
+
+Use case: mark files by workflow stage (todo/review/final).
+
+1. Right-click a `.md` file in the tree.
+2. Choose a highlight color.
+3. Repeat for other files.
+
+Useful actions:
+
+- `Clear Highlight` for one file.
+- `Clear in Directory` for non-recursive clear.
+- `Clear All` for recursive clear.
+
+Persistence:
+
+- Stored per directory in `.mdexplore-colors.json`.
+
+### B) Text highlights in preview
+
+Use case: mark important passages inside documents.
+
+1. Select text in preview.
+2. Right-click and choose `Highlight` or `Highlight Important`.
+3. Use `Remove Highlight` to delete.
+
+Persistence and markers:
+
+- Stored in `.mdexplore-highlighting.json`.
+- Files with persisted text highlights get a marker badge in the tree.
+
+## Tutorial 5: Copy Work Products (Clipboard or Directory)
+
+Use case: collect selected files for sharing or downstream processing.
+
+Top-right controls start with `Copy to:`.
+
+### A) Clipboard mode
+
+1. Leave `Clipboard` selected.
+
+2. Click:
+   
+   - pin button: copy current file,
+   
+   - color buttons: copy files with that file-highlight color.
+
+### B) Directory mode
+
+1. Select `Directory`.
+2. Click pin or a color button.
+3. Choose destination folder.
+
+Directory copy behavior:
+
+- Markdown files are copied.
+- Metadata sidecars (`colors/views/highlights`) are merged to destination.
+
+### BASE64 image toggle (copy-time)
+
+Use case: copied markdown should be self-contained.
+
+1. Click the BASE64 icon button immediately to the left of `Copy to:`.
+2. When enabled, copied markdown rewrites retrievable image links into `data:` URIs.
+3. Broken/unretrievable links are left unchanged.
+
+Important:
+
+- This affects copied output only.
+- Source markdown files are never modified by this toggle.
+
+Screen mockup:
+
+![Copy and BASE64 toggle mockup][mockup-copy]
+
+## Tutorial 6: Export Clean PDFs
+
+Use case: deliver a polished PDF from markdown notes/diagrams.
+
+1. Open the markdown file you want.
+2. Click `PDF`.
+3. Wait for status-bar completion.
+4. Output is written beside source file as `<name>.pdf`.
+
+What mdexplore handles:
+
+- math/diagram readiness before print,
+- footer page numbering (`N of M`),
+- diagram-aware print layout logic,
+- image inlining for PDF export when sources are retrievable.
+
+Screen mockup:
+
+![PDF export mockup][mockup-pdf]
+
+## Fill In Fields and Checkboxes
+
+Some documents have gray fields and checkboxes that you can fill in while reading:
+
+1. Click a gray field, type your answer, and choose `Save`. Checkboxes save as
+   soon as you click them.
+2. To add one of your own, select some text, right-click, and choose
+   `Add text field` or `Add checkbox`.
+3. Your answers are saved in the Markdown file. The first change keeps the
+   original beside it as `name.preedit.md`.
+
+A plain task list (`- [ ]`) is only displayed. See
+[MARKDOWN-FORMS.md](../MARKDOWN-FORMS.md) for the markers and all the details.
+
+## Tutorial 7: Use Recent Locations Like a Workspace Queue
+
+Use case: switch between several active project roots quickly.
+
+1. Navigate to project roots during normal work.
+
+2. Open `Recent` to see:
+   
+   - first 10 entries by newest-first recency,
+   
+   - then a separator,
+   
+   - then remaining retained entries sorted alphabetically.
+
+3. Pick any entry to re-root instantly.
+
+Behavior:
+
+- Up to 35 recent roots are kept in rolling newest-first storage.
+- Entries are persisted in `~/.mdexplore.cfg`.
+- List refreshes when menu opens (multi-instance friendly).
+
+Screen mockup:
+
+![Recent menu mockup][mockup-recent]
+
+## Tutorial 8: Use `hfind` for Terminal-Only Batch Search
+
+Use case: search many files from shell scripts or remote sessions. `hfind.sh` is at
+the root of the repository.
+
+```bash
+./hfind.sh -crv "NEAR(alpha,beta)" "./**/*.md"
+```
+
+Common patterns:
+
+```bash
+./hfind.sh --query "OR(fred, paul)" --content --recursive *.txt
+./hfind.sh -q "AND('Fred',paul)" /path/to/dir/*.md
+./hfind.sh -cv "'Nico '" "./**/*.md"
+./hfind.sh -rb "site" "./**/*"
+./hfind.sh -rs "conflicted" "./**/*"
+./hfind.sh -rS "conflicted" "./**/*"
+```
+
+Use `hfind` when you do not need GUI preview/navigation.
+
+Matching target modes:
+
+- Default: query matches against each discovered path (directories + filename).
+- `-b` / `--base`: query matches basename only (filename + extension).
+- `-c` / `--content`: also evaluates file contents, while keeping path/base matching active.
+- `NEAR(...)` follows the same target mode stream (path by default, basename with `-b`, path/base plus content with `-c`).
+
+Sorting modes:
+
+- `-s` / `--sort`: wait, then sort matches case-insensitively.
+- `-S` / `--sort-case-sensitive`: wait, then sort matches case-sensitively.
+- With either mode, `hfind` prints:
+  `One moment please... finding all matches to sort them`
+
+## Keyboard Shortcuts
+
+- `F5`: refresh tree.
+- `Ctrl++`: preview zoom in.
+- `Ctrl+-`: preview zoom out.
+- `Ctrl+0`: preview zoom reset.
+- `Enter` in search field: run search immediately.
+
+## Troubleshooting (User-Focused)
+
+If app does not appear:
+
+- Run from terminal first: `./mdexplore.sh`.
+- Wait on first run; dependency install can take time.
+- Confirm GUI session (`DISPLAY` or `WAYLAND_DISPLAY` set).
+
+If `Edit` does nothing:
+
+- Ensure `/usr/bin/marktext` exists and is executable.
+
+If preview feels stale:
+
+- Press `Refresh` or `F5`.
+- Reopen file from tree.
+
+## Daily Workflow Recipe (Suggested)
+
+1. Launch on your active notes root.
+2. Use search to shortlist files.
+3. Mark files with tree highlight colors.
+4. Add view tabs in long docs for key sections.
+5. Add preview text highlights for critical passages.
+6. Copy selected files (with BASE64 toggle as needed).
+7. Export final PDF when ready.
+
+---
+
+If you want deeper technical controls (render backends, performance knobs, local MathJax/Mermaid paths), see `README.md`.
+
+[mockup-quick-start]: data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc4MDAnIGhlaWdodD0nNDMwJyB2aWV3Qm94PScwIDAgODAwIDQzMCc+PHJlY3Qgd2lkdGg9JzgwMCcgaGVpZ2h0PSc0MzAnIGZpbGw9JyMwOTE2MmYnLz48cmVjdCB4PScxMCcgeT0nMTAnIHdpZHRoPSc3ODAnIGhlaWdodD0nNDYnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48dGV4dCB4PScyNCcgeT0nMzknIGZpbGw9JyNkY2U3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzE4JyBmb250LXdlaWdodD0nNzAwJz5RdWljayBTdGFydCBMYXlvdXQ8L3RleHQ+PHJlY3QgeD0nMTAnIHk9JzY2JyB3aWR0aD0nMjMwJyBoZWlnaHQ9JzM1NCcgcng9JzcnIGZpbGw9JyMxMjIzNDUnIHN0cm9rZT0nIzJlNGY3ZicvPjxyZWN0IHg9JzI1MCcgeT0nNjYnIHdpZHRoPSc1NDAnIGhlaWdodD0nMzU0JyByeD0nNycgZmlsbD0nIzEyMjM0NScgc3Ryb2tlPScjMmU0ZjdmJy8+PHJlY3QgeD0nMjInIHk9JzEwMCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMTMwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScxNjAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzE5MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMjIwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScyNTAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzI4MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMzEwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PSczNDAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjY0JyB5PSc5OCcgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzEyNScgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzE1Micgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzE3OScgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzIwNicgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzIzMycgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzI2MCcgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzI5Micgd2lkdGg9JzQyMCcgaGVpZ2h0PScxMTInIHJ4PSc4JyBmaWxsPScjMTAyNjQ5JyBzdHJva2U9JyMzNjVjOTQnLz48cmVjdCB4PScxNCcgeT0nMTQnIHdpZHRoPSc1NTAnIGhlaWdodD0nMzgnIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyM0N2Q3ZmYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzIwJyB5PScxNicgZmlsbD0nIzQ3ZDdmZicgZm9udC1mYW1pbHk9J1NlZ29lIFVJLHNhbnMtc2VyaWYnIGZvbnQtc2l6ZT0nMTInIGZvbnQtd2VpZ2h0PSc3MDAnPlRvcCBjb250cm9sczwvdGV4dD48cmVjdCB4PScxNCcgeT0nNzAnIHdpZHRoPScyMjInIGhlaWdodD0nMzQ2JyByeD0nNicgZmlsbD0nbm9uZScgc3Ryb2tlPScjZjlkNzRmJyBzdHJva2Utd2lkdGg9JzMnLz48dGV4dCB4PScyMCcgeT0nNjQnIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5UcmVlPC90ZXh0PjxyZWN0IHg9JzI1NCcgeT0nNzAnIHdpZHRoPSc1MzInIGhlaWdodD0nMzQ2JyByeD0nNicgZmlsbD0nbm9uZScgc3Ryb2tlPScjNDdkN2ZmJyBzdHJva2Utd2lkdGg9JzMnLz48dGV4dCB4PScyNjAnIHk9JzY0JyBmaWxsPScjNDdkN2ZmJyBmb250LWZhbWlseT0nU2Vnb2UgVUksc2Fucy1zZXJpZicgZm9udC1zaXplPScxMicgZm9udC13ZWlnaHQ9JzcwMCc+UHJldmlldzwvdGV4dD48L3N2Zz4=
+[mockup-search]: data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc4MDAnIGhlaWdodD0nNDMwJyB2aWV3Qm94PScwIDAgODAwIDQzMCc+PHJlY3Qgd2lkdGg9JzgwMCcgaGVpZ2h0PSc0MzAnIGZpbGw9JyMwOTE2MmYnLz48cmVjdCB4PScxMCcgeT0nMTAnIHdpZHRoPSc3ODAnIGhlaWdodD0nNDYnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48dGV4dCB4PScyNCcgeT0nMzknIGZpbGw9JyNkY2U3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzE4JyBmb250LXdlaWdodD0nNzAwJz5TZWFyY2ggRmxvdzwvdGV4dD48cmVjdCB4PScxMCcgeT0nNjYnIHdpZHRoPScyMzAnIGhlaWdodD0nMzU0JyByeD0nNycgZmlsbD0nIzEyMjM0NScgc3Ryb2tlPScjMmU0ZjdmJy8+PHJlY3QgeD0nMjUwJyB5PSc2Nicgd2lkdGg9JzU0MCcgaGVpZ2h0PSczNTQnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48cmVjdCB4PScyMicgeT0nMTAwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScxMzAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzE2MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMTkwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScyMjAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzI1MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMjgwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PSczMTAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzM0MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyNjQnIHk9Jzk4JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTI1JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTUyJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTc5JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjA2JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjMzJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjYwJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjkyJyB3aWR0aD0nNDIwJyBoZWlnaHQ9JzExMicgcng9JzgnIGZpbGw9JyMxMDI2NDknIHN0cm9rZT0nIzM2NWM5NCcvPjxyZWN0IHg9JzU4MCcgeT0nMTQnIHdpZHRoPScyMDAnIGhlaWdodD0nMzgnIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyNmOWQ3NGYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzU4NicgeT0nMTYnIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5TZWFyY2ggYm94PC90ZXh0PjxyZWN0IHg9JzIyJyB5PScxNjAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyNmOWQ3NGYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzI4JyB5PScxNTQnIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5GaWxlbmFtZSBoaXQ8L3RleHQ+PHJlY3QgeD0nMjY0JyB5PScxNTAnIHdpZHRoPSc1MTInIGhlaWdodD0nMjInIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyNmOWQ3NGYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzI3MCcgeT0nMTQ0JyBmaWxsPScjZjlkNzRmJyBmb250LWZhbWlseT0nU2Vnb2UgVUksc2Fucy1zZXJpZicgZm9udC1zaXplPScxMicgZm9udC13ZWlnaHQ9JzcwMCc+SW4tZG9jIGhpdDwvdGV4dD48L3N2Zz4=
+[mockup-views]: data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc4MDAnIGhlaWdodD0nNDMwJyB2aWV3Qm94PScwIDAgODAwIDQzMCc+PHJlY3Qgd2lkdGg9JzgwMCcgaGVpZ2h0PSc0MzAnIGZpbGw9JyMwOTE2MmYnLz48cmVjdCB4PScxMCcgeT0nMTAnIHdpZHRoPSc3ODAnIGhlaWdodD0nNDYnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48dGV4dCB4PScyNCcgeT0nMzknIGZpbGw9JyNkY2U3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzE4JyBmb250LXdlaWdodD0nNzAwJz5WaWV3cyBhbmQgU2Nyb2xsIFJlc3RvcmU8L3RleHQ+PHJlY3QgeD0nMTAnIHk9JzY2JyB3aWR0aD0nMjMwJyBoZWlnaHQ9JzM1NCcgcng9JzcnIGZpbGw9JyMxMjIzNDUnIHN0cm9rZT0nIzJlNGY3ZicvPjxyZWN0IHg9JzI1MCcgeT0nNjYnIHdpZHRoPSc1NDAnIGhlaWdodD0nMzU0JyByeD0nNycgZmlsbD0nIzEyMjM0NScgc3Ryb2tlPScjMmU0ZjdmJy8+PHJlY3QgeD0nMjInIHk9JzEwMCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMTMwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScxNjAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzE5MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMjIwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScyNTAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzI4MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMzEwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PSczNDAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjY0JyB5PSc5OCcgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzEyNScgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzE1Micgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzE3OScgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzIwNicgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzIzMycgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzI2MCcgd2lkdGg9JzUxMicgaGVpZ2h0PScxOCcgcng9JzMnIGZpbGw9JyMxYTM0NjInLz48cmVjdCB4PScyNjQnIHk9JzI5Micgd2lkdGg9JzQyMCcgaGVpZ2h0PScxMTInIHJ4PSc4JyBmaWxsPScjMTAyNjQ5JyBzdHJva2U9JyMzNjVjOTQnLz48cmVjdCB4PSc0MTAnIHk9JzE0JyB3aWR0aD0nMTE4JyBoZWlnaHQ9JzM4JyByeD0nNicgZmlsbD0nbm9uZScgc3Ryb2tlPScjNDdkN2ZmJyBzdHJva2Utd2lkdGg9JzMnLz48dGV4dCB4PSc0MTYnIHk9JzE2JyBmaWxsPScjNDdkN2ZmJyBmb250LWZhbWlseT0nU2Vnb2UgVUksc2Fucy1zZXJpZicgZm9udC1zaXplPScxMicgZm9udC13ZWlnaHQ9JzcwMCc+QWRkIFZpZXc8L3RleHQ+PHJlY3QgeD0nMjY0JyB5PSc3OCcgd2lkdGg9JzMwMCcgaGVpZ2h0PScyMCcgcng9JzYnIGZpbGw9J25vbmUnIHN0cm9rZT0nI2Y5ZDc0Zicgc3Ryb2tlLXdpZHRoPSczJy8+PHRleHQgeD0nMjcwJyB5PSc3MicgZmlsbD0nI2Y5ZDc0ZicgZm9udC1mYW1pbHk9J1NlZ29lIFVJLHNhbnMtc2VyaWYnIGZvbnQtc2l6ZT0nMTInIGZvbnQtd2VpZ2h0PSc3MDAnPlZpZXcgdGFiczwvdGV4dD48cmVjdCB4PScyNjQnIHk9JzI5Micgd2lkdGg9JzQyMCcgaGVpZ2h0PScxMTInIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyM0N2Q3ZmYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzI3MCcgeT0nMjg2JyBmaWxsPScjNDdkN2ZmJyBmb250LWZhbWlseT0nU2Vnb2UgVUksc2Fucy1zZXJpZicgZm9udC1zaXplPScxMicgZm9udC13ZWlnaHQ9JzcwMCc+U2F2ZWQgc2VjdGlvbjwvdGV4dD48L3N2Zz4=
+[mockup-copy]: data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc4MDAnIGhlaWdodD0nNDMwJyB2aWV3Qm94PScwIDAgODAwIDQzMCc+PHJlY3Qgd2lkdGg9JzgwMCcgaGVpZ2h0PSc0MzAnIGZpbGw9JyMwOTE2MmYnLz48cmVjdCB4PScxMCcgeT0nMTAnIHdpZHRoPSc3ODAnIGhlaWdodD0nNDYnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48dGV4dCB4PScyNCcgeT0nMzknIGZpbGw9JyNkY2U3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzE4JyBmb250LXdlaWdodD0nNzAwJz5Db3B5ICsgQkFTRTY0IFRvZ2dsZTwvdGV4dD48cmVjdCB4PScxMCcgeT0nNjYnIHdpZHRoPScyMzAnIGhlaWdodD0nMzU0JyByeD0nNycgZmlsbD0nIzEyMjM0NScgc3Ryb2tlPScjMmU0ZjdmJy8+PHJlY3QgeD0nMjUwJyB5PSc2Nicgd2lkdGg9JzU0MCcgaGVpZ2h0PSczNTQnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48cmVjdCB4PScyMicgeT0nMTAwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScxMzAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzE2MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMTkwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScyMjAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzI1MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMjgwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PSczMTAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzM0MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyNjQnIHk9Jzk4JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTI1JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTUyJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTc5JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjA2JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjMzJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjYwJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjkyJyB3aWR0aD0nNDIwJyBoZWlnaHQ9JzExMicgcng9JzgnIGZpbGw9JyMxMDI2NDknIHN0cm9rZT0nIzM2NWM5NCcvPjxyZWN0IHg9JzMwMCcgeT0nMTQnIHdpZHRoPScxMDInIGhlaWdodD0nMzgnIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyNmOWQ3NGYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzMwNicgeT0nMTYnIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5CQVNFNjQ8L3RleHQ+PHJlY3QgeD0nNDA2JyB5PScxNCcgd2lkdGg9JzIyMCcgaGVpZ2h0PSczOCcgcng9JzYnIGZpbGw9J25vbmUnIHN0cm9rZT0nIzQ3ZDdmZicgc3Ryb2tlLXdpZHRoPSczJy8+PHRleHQgeD0nNDEyJyB5PScxNicgZmlsbD0nIzQ3ZDdmZicgZm9udC1mYW1pbHk9J1NlZ29lIFVJLHNhbnMtc2VyaWYnIGZvbnQtc2l6ZT0nMTInIGZvbnQtd2VpZ2h0PSc3MDAnPkNvcHkgdG8gbW9kZTwvdGV4dD48cmVjdCB4PSc2MzAnIHk9JzE0JyB3aWR0aD0nMTUwJyBoZWlnaHQ9JzM4JyByeD0nNicgZmlsbD0nbm9uZScgc3Ryb2tlPScjZjlkNzRmJyBzdHJva2Utd2lkdGg9JzMnLz48dGV4dCB4PSc2MzYnIHk9JzE2JyBmaWxsPScjZjlkNzRmJyBmb250LWZhbWlseT0nU2Vnb2UgVUksc2Fucy1zZXJpZicgZm9udC1zaXplPScxMicgZm9udC13ZWlnaHQ9JzcwMCc+UGluL2NvbG9yczwvdGV4dD48L3N2Zz4=
+[mockup-pdf]: data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc4MDAnIGhlaWdodD0nNDMwJyB2aWV3Qm94PScwIDAgODAwIDQzMCc+PHJlY3Qgd2lkdGg9JzgwMCcgaGVpZ2h0PSc0MzAnIGZpbGw9JyMwOTE2MmYnLz48cmVjdCB4PScxMCcgeT0nMTAnIHdpZHRoPSc3ODAnIGhlaWdodD0nNDYnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48dGV4dCB4PScyNCcgeT0nMzknIGZpbGw9JyNkY2U3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzE4JyBmb250LXdlaWdodD0nNzAwJz5QREYgRXhwb3J0PC90ZXh0PjxyZWN0IHg9JzEwJyB5PSc2Nicgd2lkdGg9JzIzMCcgaGVpZ2h0PSczNTQnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48cmVjdCB4PScyNTAnIHk9JzY2JyB3aWR0aD0nNTQwJyBoZWlnaHQ9JzM1NCcgcng9JzcnIGZpbGw9JyMxMjIzNDUnIHN0cm9rZT0nIzJlNGY3ZicvPjxyZWN0IHg9JzIyJyB5PScxMDAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzEzMCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMTYwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScxOTAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzIyMCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMjUwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScyODAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzMxMCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMzQwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzI2NCcgeT0nOTgnIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScxMjUnIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScxNTInIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScxNzknIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScyMDYnIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScyMzMnIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScyNjAnIHdpZHRoPSc1MTInIGhlaWdodD0nMTgnIHJ4PSczJyBmaWxsPScjMWEzNDYyJy8+PHJlY3QgeD0nMjY0JyB5PScyOTInIHdpZHRoPSc0MjAnIGhlaWdodD0nMTEyJyByeD0nOCcgZmlsbD0nIzEwMjY0OScgc3Ryb2tlPScjMzY1Yzk0Jy8+PHJlY3QgeD0nMjI4JyB5PScxNCcgd2lkdGg9JzYyJyBoZWlnaHQ9JzM4JyByeD0nNicgZmlsbD0nbm9uZScgc3Ryb2tlPScjZjlkNzRmJyBzdHJva2Utd2lkdGg9JzMnLz48dGV4dCB4PScyMzQnIHk9JzE2JyBmaWxsPScjZjlkNzRmJyBmb250LWZhbWlseT0nU2Vnb2UgVUksc2Fucy1zZXJpZicgZm9udC1zaXplPScxMicgZm9udC13ZWlnaHQ9JzcwMCc+UERGPC90ZXh0PjxyZWN0IHg9JzI2NCcgeT0nMjkyJyB3aWR0aD0nNDIwJyBoZWlnaHQ9JzExMicgcng9JzYnIGZpbGw9J25vbmUnIHN0cm9rZT0nIzQ3ZDdmZicgc3Ryb2tlLXdpZHRoPSczJy8+PHRleHQgeD0nMjcwJyB5PScyODYnIGZpbGw9JyM0N2Q3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5QcmludCByZW5kZXI8L3RleHQ+PHJlY3QgeD0nNjg4JyB5PSczNjgnIHdpZHRoPSc5MCcgaGVpZ2h0PSczMCcgcng9JzYnIGZpbGw9J25vbmUnIHN0cm9rZT0nI2Y5ZDc0Zicgc3Ryb2tlLXdpZHRoPSczJy8+PHRleHQgeD0nNjk0JyB5PSczNjInIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz4qLnBkZjwvdGV4dD48L3N2Zz4=
+[mockup-recent]: data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc4MDAnIGhlaWdodD0nNDMwJyB2aWV3Qm94PScwIDAgODAwIDQzMCc+PHJlY3Qgd2lkdGg9JzgwMCcgaGVpZ2h0PSc0MzAnIGZpbGw9JyMwOTE2MmYnLz48cmVjdCB4PScxMCcgeT0nMTAnIHdpZHRoPSc3ODAnIGhlaWdodD0nNDYnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48dGV4dCB4PScyNCcgeT0nMzknIGZpbGw9JyNkY2U3ZmYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzE4JyBmb250LXdlaWdodD0nNzAwJz5SZWNlbnQgTWVudTwvdGV4dD48cmVjdCB4PScxMCcgeT0nNjYnIHdpZHRoPScyMzAnIGhlaWdodD0nMzU0JyByeD0nNycgZmlsbD0nIzEyMjM0NScgc3Ryb2tlPScjMmU0ZjdmJy8+PHJlY3QgeD0nMjUwJyB5PSc2Nicgd2lkdGg9JzU0MCcgaGVpZ2h0PSczNTQnIHJ4PSc3JyBmaWxsPScjMTIyMzQ1JyBzdHJva2U9JyMyZTRmN2YnLz48cmVjdCB4PScyMicgeT0nMTAwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScxMzAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzE2MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMTkwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PScyMjAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzI1MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyMicgeT0nMjgwJyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzIzJyByeD0nNCcgZmlsbD0nIzE4MzE1ZCcvPjxyZWN0IHg9JzIyJyB5PSczMTAnIHdpZHRoPScyMDYnIGhlaWdodD0nMjMnIHJ4PSc0JyBmaWxsPScjMTgzMTVkJy8+PHJlY3QgeD0nMjInIHk9JzM0MCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMycgcng9JzQnIGZpbGw9JyMxODMxNWQnLz48cmVjdCB4PScyNjQnIHk9Jzk4JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTI1JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTUyJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMTc5JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjA2JyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjMzJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjYwJyB3aWR0aD0nNTEyJyBoZWlnaHQ9JzE4JyByeD0nMycgZmlsbD0nIzFhMzQ2MicvPjxyZWN0IHg9JzI2NCcgeT0nMjkyJyB3aWR0aD0nNDIwJyBoZWlnaHQ9JzExMicgcng9JzgnIGZpbGw9JyMxMDI2NDknIHN0cm9rZT0nIzM2NWM5NCcvPjxyZWN0IHg9JzE0JyB5PScxNCcgd2lkdGg9Jzk4JyBoZWlnaHQ9JzM4JyByeD0nNicgZmlsbD0nbm9uZScgc3Ryb2tlPScjZjlkNzRmJyBzdHJva2Utd2lkdGg9JzMnLz48dGV4dCB4PScyMCcgeT0nMTYnIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5SZWNlbnQ8L3RleHQ+PHJlY3QgeD0nMjInIHk9JzEwMCcgd2lkdGg9JzIwNicgaGVpZ2h0PScyMTAnIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyM0N2Q3ZmYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzI4JyB5PSc5NCcgZmlsbD0nIzQ3ZDdmZicgZm9udC1mYW1pbHk9J1NlZ29lIFVJLHNhbnMtc2VyaWYnIGZvbnQtc2l6ZT0nMTInIGZvbnQtd2VpZ2h0PSc3MDAnPlRvcCAxMDwvdGV4dD48cmVjdCB4PScyMicgeT0nMzE0JyB3aWR0aD0nMjA2JyBoZWlnaHQ9JzMnIHJ4PSc2JyBmaWxsPSdub25lJyBzdHJva2U9JyNmOWQ3NGYnIHN0cm9rZS13aWR0aD0nMycvPjx0ZXh0IHg9JzI4JyB5PSczMDgnIGZpbGw9JyNmOWQ3NGYnIGZvbnQtZmFtaWx5PSdTZWdvZSBVSSxzYW5zLXNlcmlmJyBmb250LXNpemU9JzEyJyBmb250LXdlaWdodD0nNzAwJz5zZXBhcmF0b3I8L3RleHQ+PHJlY3QgeD0nMjInIHk9JzMyMCcgd2lkdGg9JzIwNicgaGVpZ2h0PSc5NScgcng9JzYnIGZpbGw9J25vbmUnIHN0cm9rZT0nIzQ3ZDdmZicgc3Ryb2tlLXdpZHRoPSczJy8+PHRleHQgeD0nMjgnIHk9JzMxNCcgZmlsbD0nIzQ3ZDdmZicgZm9udC1mYW1pbHk9J1NlZ29lIFVJLHNhbnMtc2VyaWYnIGZvbnQtc2l6ZT0nMTInIGZvbnQtd2VpZ2h0PSc3MDAnPkEtWjwvdGV4dD48L3N2Zz4=

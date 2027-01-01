@@ -1,0 +1,49 @@
+[package]
+name = "pdfexplore-rust"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "PDF explorer: a pure Rust port of pdfexplore"
+
+[lib]
+name = "pdfexplore_rust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pdfexplore-rust"
+path = "src/main.rs"
+
+[dependencies]
+# The window shell, file tree, tabs, dialogs, search and sidecar files
+mdexplore-rust = { path = "../mdexplore-rust" }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "clipboard", "links"] }
+# PDF files
+hayro = "0.10"
+hayro-syntax = "0.10"
+hayro-interpret = "0.10"
+hayro-cmap = "0.1.2"
+unicode-general-category = "1.1"
+unicode-normalization = "0.1"
+# Storage and utilities
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.11"
+tempfile = "3"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["eframe"] }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = true

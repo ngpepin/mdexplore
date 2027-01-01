@@ -2887,21 +2887,16 @@ class PdfExploreWindow(QMainWindow):
         multi_view_paths: set[str] | None = None,
         highlighted_paths: set[str] | None = None,
         noted_paths: set[str] | None = None,
-        *,
-        root_key: str | None = None,
     ) -> tuple[set[str], set[str], set[str]]:
         """Merge marker state from scans with current live/in-memory state.
 
         This method protects marker continuity while background scans race with
-        active user actions (tab switches, fresh highlight edits).
+        active user actions (tab switches, fresh highlight edits). Paths outside
+        the root are kept: links in the tree may lead to them.
         """
         merged_multi_view = set(multi_view_paths or ())
         merged_highlighted = set(highlighted_paths or ())
         merged_noted = set(noted_paths or ())
-        if root_key is None:
-            root = getattr(self, "root", None)
-            if isinstance(root, Path):
-                root_key = self._path_key(root)
 
         open_counts: dict[str, int] = {}
         for index in range(self.view_tabs.count()):
@@ -2910,10 +2905,6 @@ class PdfExploreWindow(QMainWindow):
                 continue
             path_key = str(data.get("path_key") or "").strip()
             if not path_key:
-                continue
-            if root_key and not (
-                path_key == root_key or path_key.startswith(root_key + os.sep)
-            ):
                 continue
             open_counts[path_key] = open_counts.get(path_key, 0) + 1
         for path_key, count in open_counts.items():
@@ -2926,8 +2917,6 @@ class PdfExploreWindow(QMainWindow):
         for directory_key, by_file in self._persisted_text_highlights_by_dir.items():
             if not isinstance(directory_key, str) or not isinstance(by_file, dict):
                 continue
-            if root_key and not self._path_key_is_under_root(directory_key, root_key):
-                continue
             for file_name, entries in by_file.items():
                 if not isinstance(file_name, str) or not entries:
                     continue
@@ -2936,8 +2925,6 @@ class PdfExploreWindow(QMainWindow):
 
         for directory_key, by_file in self._persisted_notes_by_dir.items():
             if not isinstance(directory_key, str) or not isinstance(by_file, dict):
-                continue
-            if root_key and not self._path_key_is_under_root(directory_key, root_key):
                 continue
             for file_name, entries in by_file.items():
                 if not isinstance(file_name, str) or not entries:
@@ -2949,13 +2936,11 @@ class PdfExploreWindow(QMainWindow):
         if (
             current_path_key
             and self._load_text_highlights_for_path_key(current_path_key)
-            and (not root_key or self._path_key_is_under_root(current_path_key, root_key))
         ):
             merged_highlighted.add(current_path_key)
         if (
             current_path_key
             and self._load_notes_for_path_key(current_path_key)
-            and (not root_key or self._path_key_is_under_root(current_path_key, root_key))
         ):
             merged_noted.add(current_path_key)
 
@@ -3039,7 +3024,6 @@ class PdfExploreWindow(QMainWindow):
             next_multi_view_paths,
             next_highlighted_paths,
             next_noted_paths,
-            root_key=current_root_key,
         )
         self._tree_multi_view_marker_paths = next_multi_view_paths
         self._tree_highlight_marker_paths = next_highlighted_paths
@@ -4243,7 +4227,9 @@ class PdfExploreWindow(QMainWindow):
         reply = QMessageBox.question(
             self,
             "Clear Directory Highlights",
-            f"Clear all file highlights in this directory only:\n{target_scope}\n\nThis cannot be undone.",
+            f"Clear all file highlights in this directory only:\n{target_scope}\n\n"
+            "Links share the highlight of their original file, so it is cleared there, too.\n\n"
+            "This cannot be undone.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -4263,7 +4249,9 @@ class PdfExploreWindow(QMainWindow):
         reply = QMessageBox.question(
             self,
             "Clear All Highlights",
-            f"Clear all file highlights recursively under:\n{target_scope}\n\nThis cannot be undone.",
+            f"Clear all file highlights recursively under:\n{target_scope}\n\n"
+            "Links share the highlight of their original file, so it is cleared there, too.\n\n"
+            "This cannot be undone.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -5873,42 +5861,23 @@ class PdfExploreWindow(QMainWindow):
 
     def _rebuild_tree_marker_cache(self) -> None:
         """Handle rebuild tree marker cache."""
-        root_key = self._path_key(self.root)
-        current_multi = {
-            path_key
-            for path_key in self._tree_multi_view_marker_paths
-            if path_key == root_key or path_key.startswith(root_key + os.sep)
-        }
-        current_highlights = {
-            path_key
-            for path_key in self._tree_highlight_marker_paths
-            if path_key == root_key or path_key.startswith(root_key + os.sep)
-        }
-        current_notes = {
-            path_key
-            for path_key in self._tree_note_marker_paths
-            if path_key == root_key or path_key.startswith(root_key + os.sep)
-        }
         next_multi, next_highlights, next_notes = self._merge_live_tree_marker_state(
-            current_multi,
-            current_highlights,
-            current_notes,
-            root_key=root_key,
+            self._tree_multi_view_marker_paths,
+            self._tree_highlight_marker_paths,
+            self._tree_note_marker_paths,
         )
         self._tree_multi_view_marker_paths = next_multi
         self._tree_highlight_marker_paths = next_highlights
         self._tree_note_marker_paths = next_notes
         self._sync_tree_markers_to_model()
-        if self._tree_marker_cache_root_key != root_key:
+        if self._tree_marker_cache_root_key != self._path_key(self.root):
             self._start_tree_marker_scan()
 
-    def _known_highlight_marker_paths_for_root(self, root_key: str) -> set[str]:
-        """Return in-memory known highlight marker paths under the active root."""
+    def _known_highlight_marker_paths(self) -> set[str]:
+        """Return in-memory known highlight marker paths."""
         known: set[str] = set()
         for directory_key, by_file in self._persisted_text_highlights_by_dir.items():
             if not isinstance(directory_key, str) or not isinstance(by_file, dict):
-                continue
-            if root_key and not self._path_key_is_under_root(directory_key, root_key):
                 continue
             for file_name, entries in by_file.items():
                 if not isinstance(file_name, str) or not entries:
@@ -5920,18 +5889,15 @@ class PdfExploreWindow(QMainWindow):
         if (
             current_key
             and self._current_text_highlights
-            and self._path_key_is_under_root(current_key, root_key)
         ):
             known.add(current_key)
         return known
 
-    def _known_note_marker_paths_for_root(self, root_key: str) -> set[str]:
-        """Return in-memory known note marker paths under the active root."""
+    def _known_note_marker_paths(self) -> set[str]:
+        """Return in-memory known note marker paths."""
         known: set[str] = set()
         for directory_key, by_file in self._persisted_notes_by_dir.items():
             if not isinstance(directory_key, str) or not isinstance(by_file, dict):
-                continue
-            if root_key and not self._path_key_is_under_root(directory_key, root_key):
                 continue
             for file_name, entries in by_file.items():
                 if not isinstance(file_name, str) or not entries:
@@ -5941,17 +5907,9 @@ class PdfExploreWindow(QMainWindow):
         if (
             current_key
             and self._current_notes
-            and self._path_key_is_under_root(current_key, root_key)
         ):
             known.add(current_key)
         return known
-
-    @staticmethod
-    def _path_key_is_under_root(path_key: str, root_key: str | None) -> bool:
-        """Return whether one normalized path-key belongs to the active root."""
-        if not root_key:
-            return True
-        return path_key == root_key or path_key.startswith(root_key + os.sep)
 
     @staticmethod
     def _path_key_from_parts(directory_key: str, file_name: str) -> str:
@@ -5962,35 +5920,16 @@ class PdfExploreWindow(QMainWindow):
         """Push merged marker sets to the tree model and repaint once.
 
         This method centralizes marker synchronization so all callers get the
-        same ordering, root filtering, and repaint behavior.
+        same ordering and repaint behavior.
         """
         # Marker badges must be visible immediately after highlight-state changes.
         # If temporary low-cost paint mode is still active, disable it now.
         self._set_tree_interaction_visual_mode(False)
-        root_key = self._path_key(self.root)
-        filtered_multi = {
-            path_key
-            for path_key in self._tree_multi_view_marker_paths
-            if self._path_key_is_under_root(path_key, root_key)
-        }
-        filtered_highlights = {
-            path_key
-            for path_key in self._tree_highlight_marker_paths
-            if self._path_key_is_under_root(path_key, root_key)
-        }
-        filtered_highlights.update(self._known_highlight_marker_paths_for_root(root_key))
-        filtered_notes = {
-            path_key
-            for path_key in self._tree_note_marker_paths
-            if self._path_key_is_under_root(path_key, root_key)
-        }
-        filtered_notes.update(self._known_note_marker_paths_for_root(root_key))
-        self._tree_multi_view_marker_paths = filtered_multi
-        self._tree_highlight_marker_paths = filtered_highlights
-        self._tree_note_marker_paths = filtered_notes
-        self.model.set_multi_view_path_keys(filtered_multi)
-        self.model.set_persistent_highlight_path_keys(filtered_highlights)
-        self.model.set_note_path_keys(filtered_notes)
+        self._tree_highlight_marker_paths.update(self._known_highlight_marker_paths())
+        self._tree_note_marker_paths.update(self._known_note_marker_paths())
+        self.model.set_multi_view_path_keys(self._tree_multi_view_marker_paths)
+        self.model.set_persistent_highlight_path_keys(self._tree_highlight_marker_paths)
+        self.model.set_note_path_keys(self._tree_note_marker_paths)
         self.tree.viewport().update()
 
     def _directory_view_states(self, directory: Path) -> dict[str, dict]:

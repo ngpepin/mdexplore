@@ -23,11 +23,12 @@ const contextHighlightImportantButton = document.getElementById('context-highlig
 
 const PREVIEW_HIGHLIGHT_KIND_NORMAL = 'normal';
 const PREVIEW_HIGHLIGHT_KIND_IMPORTANT = 'important';
-const PREVIEW_PERSISTENT_HIGHLIGHT_COLOR = 'rgba(102, 86, 178, 0.36)';
-const PREVIEW_PERSISTENT_HIGHLIGHT_IMPORTANT_COLOR = 'rgba(225, 214, 255, 0.76)';
-const PREVIEW_PERSISTENT_HIGHLIGHT_IMPORTANT_TEXT_COLOR = '#170534';
-const PREVIEW_PERSISTENT_HIGHLIGHT_MARKER_COLOR = 'rgba(112, 90, 188, 0.92)';
-const PREVIEW_PERSISTENT_HIGHLIGHT_IMPORTANT_MARKER_COLOR = 'rgba(154, 132, 220, 0.96)';
+// Highlighter blue, dim and bright, as in the Rust programs.
+const PREVIEW_PERSISTENT_HIGHLIGHT_COLOR = 'rgba(0, 172, 200, 0.40)';
+const PREVIEW_PERSISTENT_HIGHLIGHT_IMPORTANT_COLOR = 'rgba(0, 229, 255, 0.80)';
+const PREVIEW_PERSISTENT_HIGHLIGHT_IMPORTANT_TEXT_COLOR = '#042029';
+const PREVIEW_PERSISTENT_HIGHLIGHT_MARKER_COLOR = 'rgba(0, 148, 173, 0.95)';
+const PREVIEW_PERSISTENT_HIGHLIGHT_IMPORTANT_MARKER_COLOR = 'rgba(0, 229, 255, 0.98)';
 const PDF_PAGE_WIDTH_IN = 8.5;
 const PDF_PAGE_HEIGHT_IN = 11;
 const PDF_MARGIN_TOP_IN = 0.55;
@@ -458,6 +459,8 @@ function preparePdfHtmlSnapshot(styleText) {
     }
   });
   bodyClone.querySelectorAll('img[loading]').forEach((image) => image.removeAttribute('loading'));
+  // On paper an empty field is a line to write on.
+  bodyClone.querySelectorAll('.mdform-empty').forEach((field) => { field.textContent = '_'.repeat(14); });
   bodyClone.classList.add('mdext-pdf-export-mode');
 
   const htmlStyle = document.documentElement.getAttribute('style');
@@ -487,14 +490,21 @@ async function createPdfFromPreview() {
 
   pdfButton.disabled = true;
   setStatus('Preparing vector PDF…', true);
+  await diagramsFinished();
   const previousScrollY = window.scrollY;
   let imageRestoreState = [];
   let diagramLayoutRestoreState = [];
+  let restoreDiagrams = () => undefined;
+  // Drawings keep the size they have in the preview; the page only limits it.
+  const drawings = Array.from(content.querySelectorAll('.mdext-embedded-svg'), (image) => [image, image.getBoundingClientRect().width])
+    .filter(([, width]) => width > 0);
+  drawings.forEach(([image, width]) => image.style.setProperty('--mdext-print-width', `${Math.ceil(width)}px`));
   document.documentElement.classList.add('mdext-pdf-export-mode');
   document.body.classList.add('mdext-pdf-export-mode');
 
   try {
     await waitForPdfAssets();
+    restoreDiagrams = await usePrintDiagrams();
     diagramLayoutRestoreState = prepareDiagramLayoutForPdf();
     imageRestoreState = await inlinePdfExportImages();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -510,6 +520,8 @@ async function createPdfFromPreview() {
   } finally {
     restorePdfExportImages(imageRestoreState);
     restoreDiagramLayoutAfterPdfExport(diagramLayoutRestoreState);
+    restoreDiagrams();
+    drawings.forEach(([image]) => image.style.removeProperty('--mdext-print-width'));
     document.documentElement.classList.remove('mdext-pdf-export-mode');
     document.body.classList.remove('mdext-pdf-export-mode');
     window.scrollTo({ top: previousScrollY, behavior: 'auto' });
@@ -885,35 +897,86 @@ function applySyncedScroll(line) {
   }
 }
 
-function configureMermaid() {
-  if (mermaidConfigured || !window.mermaid) {
-    return;
-  }
-  window.mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: 'strict',
-    suppressErrorRendering: true,
-    theme: 'base',
-    themeVariables: {
-      background: 'transparent',
-      primaryColor: '#1e293b',
-      primaryBorderColor: '#93c5fd',
-      primaryTextColor: '#e5e7eb',
-      secondaryColor: '#172554',
-      tertiaryColor: '#111827',
-      lineColor: '#d1d5db',
-      textColor: '#e5e7eb',
-      edgeLabelBackground: '#0f172a',
-      clusterBkg: '#1f2937',
-      clusterBorder: '#94a3b8',
-      actorBkg: '#1e293b',
-      actorBorder: '#93c5fd',
-      noteBkg: '#1f2937',
-      noteBorderColor: '#93c5fd',
-      fontFamily: 'var(--vscode-font-family)',
-    },
+/** The colors of the page: those of the Rust programs, for light or dark themes. */
+function pageTheme() {
+  const names = document.body.classList;
+  const dark = names.contains('vscode-dark')
+    || (names.contains('vscode-high-contrast') && !names.contains('vscode-high-contrast-light'));
+  return dark ? 'dark' : 'light';
+}
+
+// Finished pictures by `diagramKey`, so that an edit only draws what it changes.
+const drawnDiagrams = new Map();
+const MAX_DRAWN_DIAGRAMS = 400;
+const diagramRequests = new Map();
+let diagramCount = 0;
+let pendingDiagrams = Promise.resolve();
+
+/** Let the extension draw what the page cannot: with PlantUML, or with mmdr. */
+function drawByExtension(source, renderer, theme) {
+  return new Promise((resolve, reject) => {
+    const request = ++diagramCount;
+    diagramRequests.set(request, ({ svg, error }) => {
+      diagramRequests.delete(request);
+      if (svg) {
+        resolve(svg);
+      } else {
+        reject(new Error(error || 'Diagram rendering failed.'));
+      }
+    });
+    vscode.postMessage({ type: 'renderDiagram', request, renderer, source, theme });
   });
-  mermaidConfigured = true;
+}
+
+// Mermaid is the last and largest script, so that no text waits for it.
+const scriptsLoaded = document.readyState === 'loading'
+  ? new Promise((resolve) => { document.addEventListener('DOMContentLoaded', resolve, { once: true }); })
+  : Promise.resolve();
+
+async function drawWithMermaid(source, theme) {
+  await scriptsLoaded;
+  if (!window.mermaid) {
+    throw new Error('Mermaid is not loaded.');
+  }
+  if (!mermaidConfigured) {
+    window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true });
+    mermaidConfigured = true;
+  }
+  // As in mdexplore-rust/assets/renderers/mermaid/host.js, which has the themes.
+  const config = {
+    theme: 'base',
+    darkMode: theme === 'dark',
+    themeVariables: { ...themes[theme], dropShadow: 'none', fontSize: '14px' },
+    fontFamily: 'Noto Sans, sans-serif',
+    output: { cssVariables: false },
+  };
+  return (await window.mermaid.render('mdext-diagram-0', source, { config })).svg;
+}
+
+function diagramKey(shell, theme) {
+  // Authors choose the colors of PlantUML for white paper.
+  const { renderer, sourceB64 } = shell.dataset;
+  return [renderer, renderer === 'plantuml' ? '' : theme, sourceB64].join('\n');
+}
+
+/** The picture of a diagram for a `dark`, `light` or `print` page. */
+async function drawDiagram(shell, theme) {
+  const key = diagramKey(shell, theme);
+  if (!drawnDiagrams.has(key)) {
+    const { renderer } = shell.dataset;
+    const source = decodeBase64Utf8(shell.dataset.sourceB64);
+    const svg = await (renderer === 'javascript' ? drawWithMermaid(source, theme) : drawByExtension(source, renderer, theme));
+    if (drawnDiagrams.size >= MAX_DRAWN_DIAGRAMS) {
+      drawnDiagrams.clear();
+    }
+    drawnDiagrams.set(key, svg);
+  }
+  return drawnDiagram(key);
+}
+
+/** The same diagram may be in the document twice, so each gets its own names. */
+function drawnDiagram(key) {
+  return drawnDiagrams.get(key)?.replaceAll('mdext-diagram-0', `mdext-diagram-${++diagramCount}`);
 }
 
 function diagramNaturalSize(shell) {
@@ -942,6 +1005,7 @@ function installDiagramControls(shell) {
     const svg = shell.querySelector('.diagram-canvas svg');
     if (svg) {
       const size = diagramNaturalSize(shell);
+      svg.style.maxWidth = 'none';
       svg.style.width = `${Math.max(1, size.width * state.zoom)}px`;
       svg.style.height = `${Math.max(1, size.height * state.zoom)}px`;
     }
@@ -1000,90 +1064,251 @@ function installDiagramControls(shell) {
   requestAnimationFrame(fit);
 }
 
-async function renderMermaidWithJavaScript(shell) {
-  configureMermaid();
-  const canvas = shell.querySelector('.diagram-canvas');
+function showRenderer(shell) {
   const toggle = shell.querySelector('.renderer-toggle');
-  const source = decodeBase64Utf8(shell.dataset.sourceB64 || '');
-  if (!window.mermaid || !canvas || !source) {
-    return false;
-  }
-  const previous = canvas.innerHTML;
-  try {
-    const renderId = `mdext-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const result = await window.mermaid.render(renderId, source);
-    canvas.innerHTML = result.svg;
-    if (typeof result.bindFunctions === 'function') {
-      result.bindFunctions(canvas);
-    }
-    shell.dataset.renderer = 'javascript';
-    if (toggle) {
-      toggle.textContent = 'J';
-      toggle.title = shell.dataset.rustSvgB64 ? 'JavaScript renderer active; switch to Rust' : 'JavaScript renderer active; Rust output unavailable';
-    }
-    requestAnimationFrame(() => shell.__mdExtFit?.());
-    return true;
-  } catch (error) {
-    canvas.innerHTML = previous;
-    setStatus(`Mermaid JavaScript render failed: ${error?.message || error}`, true);
-    return false;
-  }
-}
-
-function restoreRustMermaid(shell) {
-  const canvas = shell.querySelector('.diagram-canvas');
-  const toggle = shell.querySelector('.renderer-toggle');
-  const svg = decodeBase64Utf8(shell.dataset.rustSvgB64 || '');
-  if (!canvas || !svg.includes('<svg')) {
-    return false;
-  }
-  canvas.innerHTML = svg;
-  shell.dataset.renderer = 'rust';
   if (toggle) {
-    toggle.textContent = 'R';
-    toggle.title = 'Rust renderer active; switch to JavaScript';
+    const rust = shell.dataset.renderer === 'rust';
+    toggle.textContent = rust ? 'R' : 'J';
+    toggle.title = rust ? 'Drawn by mmdr (Rust); switch to the official Mermaid' : 'Drawn by the official Mermaid; switch to mmdr (Rust)';
   }
-  requestAnimationFrame(() => shell.__mdExtFit?.());
-  return true;
 }
 
-async function initializeDiagrams(revision) {
-  const shells = Array.from(content.querySelectorAll('.diagram-shell'));
-  for (const shell of shells) {
-    if (revision !== renderRevision) {
-      return;
+function putDiagram(shell, picture) {
+  const canvas = shell.querySelector('.diagram-canvas');
+  if (typeof picture === 'string') {
+    canvas.innerHTML = picture;
+  } else {
+    canvas.replaceChildren(picture);
+  }
+  canvas.style.minHeight = '';
+  // What is above or below moves, but nobody has scrolled.
+  suppressScrollEvents();
+  shell.__mdExtFit?.();
+}
+
+/** Draw a diagram; what is in its place stays there until then. */
+async function showDiagram(shell) {
+  const key = diagramKey(shell, pageTheme());
+  let picture;
+  try {
+    picture = await drawDiagram(shell, pageTheme());
+  } catch (error) {
+    picture = document.createElement('div');
+    picture.className = 'diagram-error';
+    picture.textContent = `${shell.dataset.kind === 'mermaid' ? 'Mermaid' : 'PlantUML'}: ${error?.message || error}`;
+  }
+  // The theme or the renderer may have changed in the meantime.
+  if (key === diagramKey(shell, pageTheme())) {
+    putDiagram(shell, picture);
+  }
+}
+
+/** After the page was painted, or soon if it is hidden and never painted. */
+function painted() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 100);
+    requestAnimationFrame(() => setTimeout(resolve));
+  });
+}
+
+const DRAWING_SLICE_MS = 24;
+let drawingRun = 0;
+
+/** Fill in diagrams while the document can already be read, as the Rust
+ * programs do. The extension draws beside the page. Mermaid draws in it, so
+ * the page is painted in between, and diagrams in view come first.
+ */
+async function fillInDiagrams(shells) {
+  const run = ++drawingRun;
+  const beside = shells.filter((shell) => shell.dataset.renderer !== 'javascript').map((shell) => showDiagram(shell));
+  const waiting = new Set(shells.filter((shell) => shell.dataset.renderer === 'javascript'));
+  const distance = (shell) => {
+    const { top, bottom } = shell.getBoundingClientRect();
+    return Math.max(0, top - window.innerHeight, -bottom);
+  };
+  while (waiting.size) {
+    await painted();
+    const order = [...waiting].map((shell) => [distance(shell), shell]).sort(([a], [b]) => a - b);
+    const start = performance.now();
+    for (const [, shell] of order) {
+      if (run !== drawingRun) {
+        return;
+      }
+      waiting.delete(shell);
+      await showDiagram(shell);
+      if (performance.now() - start > DRAWING_SLICE_MS) {
+        break;
+      }
     }
+  }
+  await Promise.all(beside);
+}
+
+/** When no diagram of the document is missing any more. */
+async function diagramsFinished() {
+  let known;
+  do {
+    known = pendingDiagrams;
+    await known;
+  } while (known !== pendingDiagrams);
+}
+
+/** Show the diagrams in colors for white paper; the result undoes it. */
+async function usePrintDiagrams() {
+  const swapped = [];
+  for (const shell of content.querySelectorAll('.mermaid-shell')) {
+    const canvas = shell.querySelector('.diagram-canvas');
+    try {
+      const svg = await drawDiagram(shell, 'print');
+      swapped.push({ canvas, nodes: [...canvas.childNodes] });
+      canvas.innerHTML = svg;
+    } catch {
+      // The message is printed as it is shown.
+    }
+  }
+  return () => swapped.forEach(({ canvas, nodes }) => canvas.replaceChildren(...nodes));
+}
+
+/** Draw a diagram with the other renderer. Only the first time takes long
+ * enough for a message, since finished pictures are kept.
+ */
+async function switchRenderer(shell) {
+  const rust = shell.dataset.renderer !== 'rust';
+  shell.dataset.renderer = rust ? 'rust' : 'javascript';
+  showRenderer(shell);
+  if (!drawnDiagrams.has(diagramKey(shell, pageTheme()))) {
+    const canvas = shell.querySelector('.diagram-canvas');
+    const message = document.createElement('div');
+    message.className = 'diagram-loading';
+    message.textContent = `Rendering with ${rust ? 'mmdr' : 'Mermaid'}…`;
+    // The text below should not jump.
+    canvas.style.minHeight = `${canvas.offsetHeight}px`;
+    canvas.replaceChildren(message);
+    await painted();
+  }
+  await showDiagram(shell);
+}
+
+/** Show the diagrams that are known, and placeholders for the others. */
+function initializeDiagrams(heights) {
+  const missing = [];
+  const shells = [...content.querySelectorAll('.diagram-shell')];
+  shells.forEach((shell, index) => {
     installDiagramControls(shell);
+    showRenderer(shell);
     const toggle = shell.querySelector('.renderer-toggle');
     toggle?.addEventListener('click', async () => {
       toggle.disabled = true;
-      try {
-        if (shell.dataset.renderer === 'javascript') {
-          restoreRustMermaid(shell);
-        } else {
-          await renderMermaidWithJavaScript(shell);
-        }
-      } finally {
-        toggle.disabled = false;
-      }
+      await switchRenderer(shell);
+      toggle.disabled = false;
     });
-    if (shell.dataset.kind === 'mermaid' && shell.dataset.renderer === 'javascript') {
-      await renderMermaidWithJavaScript(shell);
+    const svg = drawnDiagram(diagramKey(shell, pageTheme()));
+    if (svg) {
+      putDiagram(shell, svg);
+    } else {
+      // While somebody edits a diagram, the text below should not jump.
+      const height = heights.length === shells.length ? heights[index] : 0;
+      shell.querySelector('.diagram-canvas').style.minHeight = height ? `${height}px` : '';
+      missing.push(shell);
     }
-  }
+  });
+  pendingDiagrams = fillInDiagrams(missing);
 }
+
+// VS Code marks its theme at the page, also when it changes.
+let shownTheme = pageTheme();
+new MutationObserver(() => {
+  if (shownTheme !== pageTheme()) {
+    shownTheme = pageTheme();
+    // All of them, since this ends an earlier run.
+    pendingDiagrams = Promise.all([pendingDiagrams, fillInDiagrams([...content.querySelectorAll('.mermaid-shell')])]);
+  }
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 async function typesetMath(revision) {
   if (!window.MathJax?.typesetPromise || revision !== renderRevision) {
     return;
   }
+  const formulas = Array.from(content.querySelectorAll('.mdext-math-inline, .mdext-math-display, .mdext-math-block'))
+    .map((element) => ({ element, source: element.textContent.slice(2, -2) }));
   try {
     window.MathJax.typesetClear?.([content]);
     await window.MathJax.typesetPromise([content]);
   } catch (error) {
     setStatus(`MathJax render warning: ${error?.message || error}`);
   }
+  // Text that is no valid TeX is better shown as it was written than as an error.
+  for (const { element, source } of formulas) {
+    if (element.querySelector('[data-mjx-error], mjx-merror')) {
+      const mark = element.classList.contains('mdext-math-inline') ? '$' : '$$';
+      element.textContent = `${mark}${source}${mark}`;
+    }
+  }
 }
+
+const darkPictures = new Map();
+
+/** Whether a picture has dark lines and no background, so that nothing of it
+ * can be seen on a dark page. The same limits as in mdexplore-rust.
+ */
+function isDarkOnClear(image) {
+  const scale = Math.min(1, 160 / Math.max(image.naturalWidth, image.naturalHeight, 1));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  const linear = (value) => (value <= 10 ? value / 3294 : ((value / 255 + 0.055) / 1.055) ** 2.4);
+  let opaque = 0;
+  let light = 0;
+  for (let at = 0; at < data.length; at += 4) {
+    const alpha = data[at + 3] / 255;
+    opaque += alpha;
+    light += alpha * (0.2126 * linear(data[at]) + 0.7152 * linear(data[at + 1]) + 0.0722 * linear(data[at + 2]));
+  }
+  return opaque > 0 && opaque < 0.2 * data.length && light / opaque < 0.3;
+}
+
+async function checkDarkPicture(image) {
+  try {
+    return isDarkOnClear(image);
+  } catch {
+    // A picture of another origin, such as a file beside the document, can be
+    // shown but not read. A copy of its data can.
+    const url = URL.createObjectURL(await (await fetch(image.currentSrc || image.src)).blob());
+    try {
+      const copy = new Image();
+      copy.src = url;
+      await copy.decode();
+      return isDarkOnClear(copy);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
+function markDarkPictures() {
+  for (const image of content.querySelectorAll('img')) {
+    const check = async () => {
+      const source = image.currentSrc || image.src;
+      if (!image.naturalWidth) {
+        return;
+      }
+      if (!darkPictures.has(source)) {
+        darkPictures.set(source, checkDarkPicture(image).catch(() => false));
+      }
+      image.classList.toggle('mdext-dark-picture', await darkPictures.get(source));
+    };
+    if (image.complete) {
+      check();
+    } else {
+      image.addEventListener('load', check, { once: true });
+    }
+  }
+}
+
+let shownDocument = null;
 
 async function applyRender(message) {
   if (window.MdForm?.deferRender(() => applyRender(message))) return;
@@ -1103,6 +1328,10 @@ async function applyRender(message) {
     searchToggleButton.classList.toggle('active', searchBarVisible);
   }
   window.MathJax?.typesetClear?.([content]);
+  const heights = shownDocument === message.documentKey
+    ? Array.from(content.querySelectorAll('.diagram-canvas'), (canvas) => canvas.offsetHeight)
+    : [];
+  shownDocument = message.documentKey;
   content.innerHTML = String(message.body || '');
   window.MdAigileWidgets?.install(content);
   window.MdForm?.configure({revision:message.formRevision,documentKey:message.documentKey,send:payload=>vscode.postMessage({type:'saveFormField',...payload})});
@@ -1110,7 +1339,10 @@ async function applyRender(message) {
   titleNode.textContent = String(message.title || 'Markdown');
   pathNode.textContent = String(message.path || '');
   document.title = `${message.title || 'Markdown'} — mdExt`;
-  await Promise.all([initializeDiagrams(revision), typesetMath(revision)]);
+  markDarkPictures();
+  // Only the text: diagrams appear when they are ready.
+  initializeDiagrams(heights);
+  await typesetMath(revision);
   if (revision === renderRevision) {
     applyPersistentHighlights(message.persistentHighlights, true);
     applySearchState(currentSearchState);
@@ -1155,6 +1387,8 @@ window.addEventListener('message', (event) => {
       setSearchVisibility(true);
     }
     applySearchState(state);
+  } else if (message.type === 'renderedDiagram') {
+    diagramRequests.get(message.request)?.(message);
   } else if (message.type === 'persistentHighlights') {
     applyPersistentHighlights(message.entries, false);
     applySearchState(currentSearchState);
@@ -1326,3 +1560,5 @@ pdfButton?.addEventListener('click', () => {
 
 compatHighlights()?.installMarkerOverlays?.();
 refreshSelectionState();
+// The extension sends the document when the page can receive it.
+vscode.postMessage({ type: 'ready' });

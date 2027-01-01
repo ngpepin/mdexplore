@@ -7,8 +7,9 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { execFile, spawn } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { PlantUml, preparePlantUml } = require('./plantUml');
 const { sha1 } = require('./utils');
 
 const execFileAsync = promisify(execFile);
@@ -78,95 +79,24 @@ function sanitizeEmbeddedSvg(source) {
   return { svg: themed, error: '' };
 }
 
-function runProcessWithInput(command, args, input, options = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    const stdout = [];
-    const stderr = [];
-    let settled = false;
-    const timeoutMs = Math.max(1000, Number(options.timeout) || 25000);
-    const maxBuffer = Math.max(1024, Number(options.maxBuffer) || 16 * 1024 * 1024);
-    let capturedBytes = 0;
+const MMDR_TIMEOUT_MS = 10000;
 
-    const finish = (error, result) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      if (error) {
-        reject(error);
-      } else {
-        resolve(result);
-      }
-    };
+const MMDR_COLORS = ['background', 'primaryColor', 'primaryBorderColor', 'primaryTextColor', 'secondaryColor',
+  'tertiaryColor', 'lineColor', 'edgeLabelBackground', 'clusterBkg', 'clusterBorder', 'actorBkg', 'actorBorder',
+  'actorLine', 'noteBkg', 'noteBorderColor', 'textColor'];
 
-    const append = (target, chunk) => {
-      capturedBytes += chunk.length;
-      if (capturedBytes > maxBuffer) {
-        child.kill('SIGKILL');
-        finish(new Error(`Process output exceeded ${maxBuffer} bytes.`));
-        return;
-      }
-      target.push(chunk);
-    };
-
-    child.stdout.on('data', (chunk) => append(stdout, chunk));
-    child.stderr.on('data', (chunk) => append(stderr, chunk));
-    child.once('error', (error) => finish(error));
-    child.once('close', (code, signal) => {
-      const result = {
-        code: Number(code ?? -1),
-        signal: signal || '',
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
-      };
-      if (code === 0) {
-        finish(null, result);
-      } else {
-        const error = new Error(
-          result.stderr.trim() || result.stdout.trim() || `${command} exited with code ${code}`,
-        );
-        Object.assign(error, result);
-        finish(error);
-      }
-    });
-
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      finish(new Error(`${command} timed out after ${timeoutMs} ms.`));
-    }, timeoutMs);
-
-    child.stdin.once('error', (error) => finish(error));
-    child.stdin.end(Buffer.from(String(input ?? ''), 'utf8'));
-  });
-}
-
-const RUST_THEME = {
+/** The colors of mmdr as in mdexplore-rust/src/media.rs, for each kind of page. */
+const MMDR_THEMES = Object.fromEntries(Object.entries({
+  dark: '191919 1e293b 93c5fd e5e7eb 172554 191919 d1d5db 191919 1f2937 94a3b8 1e293b 93c5fd d1d5db 1f2937 93c5fd e5e7eb',
+  light: 'f9fafb ffffff 1f2937 111827 f1f5f9 e2e8f0 1f2937 f9fafb f1f5f9 334155 ffffff 1f2937 1f2937 eef2ff 334155 111827',
+  print: 'ffffff f3f4f6 4b5563 111827 e5e7eb f9fafb 374151 ffffff f9fafb 9ca3af f3f4f6 4b5563 6b7280 f3f4f6 6b7280 111827',
+}).map(([name, colors]) => [name, {
   theme: 'base',
   themeVariables: {
-    background: '#0f172a',
-    primaryColor: '#1e293b',
-    primaryBorderColor: '#93c5fd',
-    primaryTextColor: '#e5e7eb',
-    secondaryColor: '#172554',
-    tertiaryColor: '#111827',
-    lineColor: '#d1d5db',
-    textColor: '#e5e7eb',
-    edgeLabelBackground: '#0f172a',
-    clusterBkg: '#1f2937',
-    clusterBorder: '#94a3b8',
-    actorBkg: '#1e293b',
-    actorBorder: '#93c5fd',
-    actorLine: '#d1d5db',
-    noteBkg: '#1f2937',
-    noteBorderColor: '#93c5fd',
+    ...Object.fromEntries(colors.split(' ').map((color, index) => [MMDR_COLORS[index], `#${color}`])),
     fontFamily: 'Noto Sans, DejaVu Sans, sans-serif',
   },
-};
+}]));
 
 class DiagramRenderers {
   constructor(context, getConfiguration) {
@@ -176,7 +106,10 @@ class DiagramRenderers {
     this.plantUmlCache = new Map();
     this.embeddedSvgCache = new Map();
     this.mmdrPath = context.asAbsolutePath(path.join('bin', 'linux-x64', 'mmdr'));
-    this.plantUmlJar = context.asAbsolutePath(path.join('vendor', 'plantuml', 'plantuml.jar'));
+    this.plantUml = new PlantUml(
+      context.asAbsolutePath(path.join('dist', 'plantUmlWorker.js')),
+      context.asAbsolutePath(path.join('vendor', 'renderers')),
+    );
     this.ensureExecutable();
   }
 
@@ -187,28 +120,30 @@ class DiagramRenderers {
     try {
       fs.chmodSync(this.mmdrPath, 0o755);
     } catch {
-      // JavaScript Mermaid remains available as the portable fallback.
+      // The official Mermaid needs no program.
     }
   }
 
-  async renderMermaid(source) {
-    const configured = this.getConfiguration().get('mermaidBackend', 'rust');
-    if (configured !== 'rust') {
-      return { renderer: 'javascript', svg: '', error: '' };
-    }
-    if (process.platform !== 'linux' || process.arch !== 'x64' || !fs.existsSync(this.mmdrPath)) {
-      return {
-        renderer: 'javascript',
-        svg: '',
-        error: 'Bundled mmdr is available only on Linux x64; using Mermaid JavaScript.',
-      };
-    }
+  /** The program that draws Mermaid diagrams, and whether there is a choice.
+   * The official Mermaid runs in the page of the preview.
+   */
+  mermaidChoice() {
+    const choice = process.platform === 'linux' && process.arch === 'x64' && fs.existsSync(this.mmdrPath);
+    const wanted = this.getConfiguration().get('mermaidBackend', 'javascript');
+    return { renderer: choice && wanted === 'rust' ? 'rust' : 'javascript', choice };
+  }
 
+  /** `{ svg, error }` for a `dark`, `light` or `print` page. */
+  async renderWithMmdr(source, theme) {
     const normalized = String(source ?? '').replaceAll('\r\n', '\n').trim();
-    const cacheKey = sha1(`${JSON.stringify(RUST_THEME)}\n${normalized}`);
+    return this.runMmdr(normalized, MMDR_THEMES[theme] || MMDR_THEMES.dark);
+  }
+
+  async runMmdr(source, theme) {
+    const cacheKey = sha1(`${JSON.stringify(theme)}\n${source}`);
     const cached = this.mermaidCache.get(cacheKey);
     if (cached) {
-      return { renderer: 'rust', svg: cached, error: '' };
+      return cached;
     }
 
     let tempDir = '';
@@ -218,8 +153,8 @@ class DiagramRenderers {
       const output = path.join(tempDir, 'diagram.svg');
       const config = path.join(tempDir, 'config.json');
       await Promise.all([
-        fsp.writeFile(input, normalized, 'utf8'),
-        fsp.writeFile(config, JSON.stringify(RUST_THEME), 'utf8'),
+        fsp.writeFile(input, source, 'utf8'),
+        fsp.writeFile(config, JSON.stringify(theme), 'utf8'),
       ]);
 
       const candidates = [
@@ -227,26 +162,36 @@ class DiagramRenderers {
         ['-i', input, '-o', output, '-e', 'svg'],
         [input, output, '--output-format', 'svg'],
       ];
-      let lastError = '';
+      // The first message is about the diagram, later ones about the options.
+      let firstError = '';
       for (const args of candidates) {
         try {
           await execFileAsync(this.mmdrPath, args, {
-            timeout: 20000,
+            timeout: MMDR_TIMEOUT_MS,
             maxBuffer: 8 * 1024 * 1024,
           });
           const svg = (await fsp.readFile(output, 'utf8')).trim();
           if (svg.toLowerCase().includes('<svg')) {
-            this.mermaidCache.set(cacheKey, svg);
-            return { renderer: 'rust', svg, error: '' };
+            const result = { svg, error: '' };
+            this.mermaidCache.set(cacheKey, result);
+            return result;
           }
-          lastError = 'mmdr completed without producing SVG output.';
+          firstError ||= 'mmdr completed without producing SVG output.';
         } catch (error) {
-          lastError = String(error?.stderr || error?.message || error);
+          if (error?.killed) {
+            // It would take as long with other options.
+            firstError = `mmdr did not finish within ${MMDR_TIMEOUT_MS / 1000} seconds.`;
+            break;
+          }
+          firstError ||= String(error?.stderr || error?.message || error).trim();
         }
       }
-      return { renderer: 'javascript', svg: '', error: lastError };
+      // Remembered as well: the preview is drawn again after every edit.
+      const failure = { svg: '', error: firstError };
+      this.mermaidCache.set(cacheKey, failure);
+      return failure;
     } catch (error) {
-      return { renderer: 'javascript', svg: '', error: String(error?.message || error) };
+      return { svg: '', error: String(error?.message || error) };
     } finally {
       if (tempDir) {
         await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
@@ -276,43 +221,18 @@ class DiagramRenderers {
     if (!this.getConfiguration().get('plantUml.enabled', true)) {
       return { svg: '', error: 'PlantUML rendering is disabled in mdExt settings.' };
     }
-    if (!fs.existsSync(this.plantUmlJar)) {
-      return { svg: '', error: 'The bundled PlantUML jar is unavailable.' };
-    }
-    const normalized = this.preparePlantUml(source);
+    const normalized = preparePlantUml(source);
     const cacheKey = sha1(normalized);
-    const cached = this.plantUmlCache.get(cacheKey);
-    if (cached) {
-      return { svg: cached, error: '' };
+    // Mistakes are remembered as well: the preview is drawn again after every edit.
+    if (!this.plantUmlCache.has(cacheKey)) {
+      this.plantUmlCache.set(cacheKey, this.plantUml.draw(normalized));
     }
-    try {
-      const { stdout, stderr } = await runProcessWithInput(
-        'java',
-        ['-Djava.awt.headless=true', '-jar', this.plantUmlJar, '-pipe', '-tsvg', '-charset', 'UTF-8'],
-        normalized,
-        {
-          timeout: 25000,
-          maxBuffer: 16 * 1024 * 1024,
-        },
-      );
-      const svg = String(stdout ?? '').trim();
-      if (!svg.toLowerCase().includes('<svg')) {
-        return { svg: '', error: String(stderr || 'PlantUML did not produce SVG output.') };
-      }
-      this.plantUmlCache.set(cacheKey, svg);
-      return { svg, error: '' };
-    } catch (error) {
-      return { svg: '', error: String(error?.stderr || error?.message || error) };
-    }
+    return this.plantUmlCache.get(cacheKey);
   }
 
-  preparePlantUml(source) {
-    const text = String(source ?? '').trim();
-    if (/^@start\w+/i.test(text)) {
-      return text;
-    }
-    return `@startuml\n${text}\n@enduml\n`;
+  dispose() {
+    this.plantUml.stop();
   }
 }
 
-module.exports = { DiagramRenderers, sanitizeEmbeddedSvg };
+module.exports = { DiagramRenderers, sanitizeEmbeddedSvg, MMDR_THEMES };

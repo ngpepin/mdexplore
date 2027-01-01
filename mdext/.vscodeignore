@@ -8,3 +8,6 @@ test/**
 package-lock.json
 *.vsix
 .DS_Store
+build.js
+# An older PlantUML for Java that may still lie here.
+vendor/plantuml/**

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <circle cx="512" cy="512" r="512" fill="#3f8ebf"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <!-- legs -->
+    <path stroke-width="86" d="M462 566 446 700 374 832"/>
+    <path stroke-width="54" d="M374 848h56"/>
+    <path stroke-width="84" d="M476 562 624 578 602 716"/>
+    <path stroke-width="54" d="M602 731h60"/>
+    <!-- body -->
+    <path stroke-width="122" d="M514 372 478 542"/>
+    <!-- arm and pole -->
+    <path stroke-width="54" d="M536 356 594 452 706 446"/>
+    <path stroke-width="26" d="M700 340 722 862"/>
+  </g>
+  <circle cx="588" cy="222" r="66" fill="#fff"/>
+  <!-- backpack, kept apart from the body by a gap -->
+  <g transform="rotate(12 372 420)" stroke="#3f8ebf" stroke-width="18" fill="#fff">
+    <path d="M330 322h96q26 0 26 26v168q0 34-34 34h-74q-58 0-58-58v-126q0-44 44-44z"/>
+    <rect x="310" y="262" width="142" height="70" rx="35"/>
+    <rect x="322" y="436" width="66" height="64" rx="20" stroke-width="16"/>
+  </g>
+</svg>

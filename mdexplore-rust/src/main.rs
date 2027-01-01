@@ -1,578 +1,189 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! mdexplore: browse and preview Markdown files.
 use eframe::egui;
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
-use mdexplore_rust::{forms, persistence, render, search::Query};
+use mdexplore_rust::{
+    app, copying,
+    media::{Drawer, Drawers},
+    renderers, settings, store,
+    ui::icons,
+};
 use std::{
-    collections::HashMap,
-    fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    process::ExitCode,
 };
 
-const COLORS: [(&str, &str); 9] = [
-    ("Yellow", "#f5d34f"),
-    ("Green", "#78d389"),
-    ("Blue", "#7bb9ff"),
-    ("Orange", "#f6a05f"),
-    ("Purple", "#bb9df5"),
-    ("Violet", "#7D12FF"),
-    ("Light Gray", "#d1d5db"),
-    ("Medium Gray", "#9ca3af"),
-    ("Red", "#ef7d7d"),
-];
-fn markdown(p: &Path) -> bool {
-    p.is_file()
-        && p.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("md"))
+const USAGE: &str = "\
+Browse and preview Markdown files.
+
+Usage: mdexplore-rust [PATH]
+       mdexplore-rust --export-pdf FILE.md [OUTPUT.pdf]
+
+  PATH                 Folder to browse, or a file whose folder to browse
+                       (default: the last folder used, or the home folder)
+  --export-pdf         Write a PDF without opening a window
+  --mermaid-backend X  Draw Mermaid diagrams with the official Mermaid (js,
+                       the default) or with mmdr (rust)
+  --debug              Print log messages to the terminal
+  -h, --help           Show this text
+  -V, --version        Show the version";
+
+struct Args {
+    path: Option<PathBuf>,
+    export: Option<(PathBuf, PathBuf)>,
+    debug: bool,
 }
-fn label(p: &Path) -> String {
-    p.file_name()
-        .unwrap_or(p.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-fn children(p: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<_> = fs::read_dir(p)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() || markdown(p))
-        .collect();
-    v.sort_by_key(|p| (!p.is_dir(), label(p).to_lowercase()));
-    v
-}
-fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
-    let m = fs::metadata(p).ok()?;
-    Some((m.modified().ok()?, m.len()))
-}
-fn color(p: &Path) -> Option<egui::Color32> {
-    let m = persistence::files(&p.parent()?.join(".mdexplore-colors.json"));
-    let s = m.get(&label(p))?.as_str()?.strip_prefix('#')?;
-    if s.len() != 6 {
-        return None;
-    }
-    let n = u32::from_str_radix(s, 16).ok()?;
-    Some(egui::Color32::from_rgb(
-        (n >> 16) as u8,
-        (n >> 8) as u8,
-        n as u8,
-    ))
-}
-#[derive(Default)]
-struct Document {
-    source: String,
-    preview: String,
-    stamp: Option<(SystemTime, u64)>,
-    diagrams: Vec<(String, Vec<u8>)>,
-}
-impl Document {
-    fn load(path: &Path) -> std::io::Result<Self> {
-        let source = fs::read_to_string(path)?;
-        let (preview, diagrams) = prepare_preview(&source, path);
-        Ok(Self {
-            source,
-            preview,
-            stamp: stamp(path),
-            diagrams,
-        })
-    }
-}
-fn prepare_preview(source: &str, path: &Path) -> (String, Vec<(String, Vec<u8>)>) {
-    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-    let mut edits = Vec::new();
-    let mut diagrams = Vec::new();
-    let mut parser = Parser::new_ext(source, Options::all()).into_offset_iter();
-    while let Some((event, range)) = parser.next() {
-        match event {
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                if matches!(lang.as_ref(), "mermaid" | "plantuml" | "puml" | "svg") =>
-            {
-                let mut code = String::new();
-                let mut end = range.end;
-                for (event, r) in parser.by_ref() {
-                    end = end.max(r.end);
-                    if event == Event::End(TagEnd::CodeBlock) {
-                        break;
-                    }
-                    if let Event::Text(t) = event {
-                        code.push_str(&t);
-                    }
-                }
-                let result = match lang.as_ref() {
-                    "mermaid" => mermaid_rs_renderer::render(&code).map_err(|e| e.to_string()),
-                    "svg" => Ok(code),
-                    _ => {
-                        let code = if code.contains("@start") {
-                            code
-                        } else {
-                            format!("@startuml\n{code}\n@enduml")
-                        };
-                        plantuml_core::render(&code).map_err(|e| e.to_string())
-                    }
-                };
-                if let Ok(svg) = result {
-                    let uri = format!("bytes://diagram-{}-{}.svg", diagrams.len(), range.start);
-                    diagrams.push((uri.clone(), svg.into_bytes()));
-                    edits.push((range.start..end, format!("\n\n![Diagram]({uri})\n\n")));
-                }
+
+fn parse(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<Args>, String> {
+    let mut args = args.peekable();
+    let (mut paths, mut export, mut debug) = (Vec::new(), false, false);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("-h" | "--help") => {
+                println!("{USAGE}");
+                return Ok(None);
             }
-            Event::InlineMath(tex) | Event::DisplayMath(tex) => {
-                if let Ok(svg) = mathra::tex_to_svg(&tex) {
-                    let uri = format!("bytes://math-{}-{}.svg", diagrams.len(), range.start);
-                    diagrams.push((uri.clone(), svg.into_bytes()));
-                    edits.push((range, format!("![Equation]({uri})")));
-                }
+            Some("-V" | "--version") => {
+                println!("mdexplore-rust {} ({})", env!("CARGO_PKG_VERSION"), renderers::versions());
+                return Ok(None);
             }
-            Event::Start(Tag::Image { dest_url, .. }) => {
-                let dest = dest_url.as_ref();
-                if !dest.contains(':') && !dest.starts_with('#') {
-                    if let Some(parent) = path.parent() {
-                        if let Ok(uri) = url::Url::from_file_path(parent.join(dest)) {
-                            let raw = &source[range.clone()];
-                            if let Some(pos) = raw.rfind(dest) {
-                                let start = range.start + pos;
-                                edits.push((start..start + dest.len(), uri.to_string()));
-                            }
-                        }
-                    }
-                }
+            Some("--debug") => debug = true,
+            Some("--export-pdf") => export = true,
+            Some("--mermaid-backend") => {
+                let backend = args.next().unwrap_or_default();
+                Drawer::prefer(&backend.to_string_lossy())?;
             }
-            _ => {}
+            Some(text) if text.starts_with("--mermaid-backend=") => Drawer::prefer(&text[18..])?,
+            Some("--") => paths.extend(args.by_ref()),
+            Some(text) if text.starts_with('-') && text.len() > 1 => return Err(format!("Unknown option: {text}")),
+            _ => paths.push(arg),
         }
     }
-    let mut result = source.to_owned();
-    edits.sort_by_key(|(r, _)| r.start);
-    for (range, value) in edits.into_iter().rev() {
-        result.replace_range(range, &value);
+    let mut paths = paths.into_iter().map(|p| copying::local_path(&p));
+    let (first, second) = (paths.next(), paths.next());
+    if paths.next().is_some() || (second.is_some() && !export) {
+        return Err("Too many arguments".into());
     }
-    (result, diagrams)
+    if export {
+        let source = first.ok_or("--export-pdf needs a Markdown file")?;
+        let output = second.unwrap_or_else(|| source.with_extension("pdf"));
+        return Ok(Some(Args { path: None, export: Some((source, output)), debug }));
+    }
+    Ok(Some(Args { path: first, export: None, debug }))
 }
-struct App {
-    root: PathBuf,
-    current: Option<PathBuf>,
-    doc: Document,
-    cache: CommonMarkCache,
-    dirs: HashMap<PathBuf, Vec<PathBuf>>,
-    query: String,
-    counts: HashMap<PathBuf, usize>,
-    status: String,
-    root_input: String,
-    copy_input: String,
-    show_root: bool,
-    show_copy: bool,
-    show_forms: bool,
-    field_index: usize,
-    draft: String,
-    checked: bool,
-    last_poll: Instant,
-    zoom: f32,
-    source_mode: bool,
+
+/// The folder to open and the file to show in it.
+fn starting_point(path: PathBuf) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let path = std::path::absolute(&path).unwrap_or(path);
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    let path = path.canonicalize().unwrap_or(path);
+    if path.is_dir() {
+        return Ok((path, None));
+    }
+    match path.parent() {
+        Some(folder) if path.is_file() => Ok((folder.to_path_buf(), Some(path.clone()))),
+        _ => Err(format!("Path is not a directory: {}", path.display())),
+    }
 }
-impl App {
-    fn new(root: PathBuf, file: Option<PathBuf>) -> Self {
-        let mut a = Self {
-            root,
-            current: None,
-            doc: Document::default(),
-            cache: CommonMarkCache::default(),
-            dirs: HashMap::new(),
-            query: String::new(),
-            counts: HashMap::new(),
-            status: "Ready".into(),
-            root_input: String::new(),
-            copy_input: String::new(),
-            show_root: false,
-            show_copy: false,
-            show_forms: false,
-            field_index: 0,
-            draft: String::new(),
-            checked: false,
-            last_poll: Instant::now(),
-            zoom: 1.0,
-            source_mode: false,
+
+fn fail(message: &str) -> ExitCode {
+    eprintln!("{message}");
+    ExitCode::from(2)
+}
+
+fn main() -> ExitCode {
+    settings::init(&["mdexplore"]);
+    let args = match parse(std::env::args_os().skip(1)) {
+        Ok(Some(args)) => args,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(message) => return fail(&format!("{message}\n\n{USAGE}")),
+    };
+    if let Some((source, output)) = args.export {
+        return match app::export_pdf(&source, &output, &Drawers::default()) {
+            Ok(()) => {
+                println!("{}", output.display());
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("PDF export failed: {message}");
+                ExitCode::FAILURE
+            }
         };
-        if let Some(p) = file {
-            a.open(p);
-        }
-        a
     }
-    fn open(&mut self, p: PathBuf) {
-        match Document::load(&p) {
-            Ok(doc) => {
-                self.doc = doc;
-                self.current = Some(p.clone());
-                self.cache = CommonMarkCache::default();
-                self.status = p.display().to_string();
-            }
-            Err(e) => self.status = e.to_string(),
-        }
-    }
-    fn refresh(&mut self) {
-        self.dirs.clear();
-        if let Some(p) = self.current.clone() {
-            self.open(p);
-        }
-        self.scan();
-    }
-    fn scan(&mut self) {
-        self.counts.clear();
-        if self.query.trim().is_empty() {
-            return;
-        }
-        let q = Query::new(&self.query, 50);
-        for p in self.dirs.values().flatten().filter(|p| markdown(p)) {
-            if let Ok(s) = fs::read_to_string(p) {
-                if let Some(n) = q.evaluate(&label(p), &s) {
-                    self.counts.insert(p.clone(), n);
-                }
-            }
-        }
-        self.status = format!("{} matching files", self.counts.len());
-    }
-    fn tree(&mut self, ui: &mut egui::Ui, path: &Path) {
-        let entries = self
-            .dirs
-            .entry(path.to_owned())
-            .or_insert_with(|| children(path))
-            .clone();
-        for p in entries {
-            if p.is_dir() {
-                let canonical = p.canonicalize().ok();
-                if p.ancestors()
-                    .skip(1)
-                    .any(|a| a.canonicalize().ok() == canonical)
-                {
-                    continue;
-                }
-                egui::CollapsingHeader::new(label(&p))
-                    .id_salt(&p)
-                    .show(ui, |ui| self.tree(ui, &p));
-            } else {
-                let mut name = label(&p);
-                if let Some(n) = self.counts.get(&p) {
-                    name = format!("[{n}] {name}");
-                }
-                let mut text = egui::RichText::new(name);
-                if let Some(c) = color(&p) {
-                    text = text.background_color(c).color(egui::Color32::BLACK);
-                }
-                if ui
-                    .selectable_label(self.current.as_ref() == Some(&p), text)
-                    .clicked()
-                {
-                    self.open(p.clone());
-                }
-            }
-        }
-    }
-    fn field(&mut self) {
-        if let Ok(fields) = forms::parse(&self.doc.source) {
-            if let Some(f) = fields.get(self.field_index) {
-                self.draft = f.value.as_str().unwrap_or_default().to_owned();
-                self.checked = f.value.as_bool().unwrap_or(false);
-            }
-        }
-    }
-    fn copy(&mut self) {
-        if let Some(path) = self.current.as_ref() {
-            let result = (|| -> std::io::Result<()> {
-                use std::io::Write;
-                let dir = PathBuf::from(&self.copy_input);
-                let mut f = tempfile::NamedTempFile::new_in(&dir)?;
-                f.as_file()
-                    .set_permissions(fs::metadata(path)?.permissions())?;
-                f.write_all(&fs::read(path)?)?;
-                f.as_file().sync_all()?;
-                f.persist_noclobber(dir.join(label(path)))
-                    .map_err(|e| e.error)?;
-                Ok(())
-            })();
-            self.status = match result {
-                Ok(()) => "Copied file".into(),
-                Err(e) => e.to_string(),
-            };
+    renderers::want_updates();
+    let config = store::config_path("mdexplore").map(|path| store::Config::load(&path)).unwrap_or_default();
+    let start = args.path.or_else(|| config.startup_root()).unwrap_or_else(|| Path::new("/").into());
+    let (root, file) = match starting_point(start) {
+        Ok(found) => found,
+        Err(message) => return fail(&message),
+    };
+    match run(&root, file, args.debug) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Could not open the window: {error}");
+            ExitCode::FAILURE
         }
     }
 }
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        ctx.request_repaint_after(Duration::from_millis(1200));
-        if self.last_poll.elapsed() > Duration::from_millis(1200) {
-            self.last_poll = Instant::now();
-            if let Some(p) = self.current.clone() {
-                if stamp(&p) != self.doc.stamp {
-                    self.open(p);
-                }
-            }
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
-            self.refresh();
-        }
-        egui::Panel::top("tools").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("↑").clicked() {
-                    if let Some(p) = self.root.parent() {
-                        self.root = p.to_owned();
-                        self.refresh();
-                    }
-                }
-                if ui.button("Root / Recent").clicked() {
-                    self.root_input = self.root.display().to_string();
-                    self.show_root = true;
-                }
-                if ui.button("Refresh").clicked() {
-                    self.refresh();
-                }
-                if ui.button("Copy text").clicked() {
-                    ctx.copy_text(self.doc.source.clone());
-                }
-                if ui.button("Copy to directory").clicked() {
-                    self.show_copy = true;
-                }
-                if ui.button("PDF").clicked() {
-                    if let Some(p) = self.current.as_ref() {
-                        let output = p.with_extension("pdf");
-                        self.status = match mdexplore_rust::pdf::save(&self.doc.source, &output) {
-                            Ok(()) => format!("Exported {}", output.display()),
-                            Err(e) => e.to_string(),
-                        };
-                    }
-                }
-                if ui.button("Forms").clicked() {
-                    self.field_index = 0;
-                    self.field();
-                    self.show_forms = true;
-                }
-                if ui.button("−").clicked() {
-                    self.zoom = (self.zoom - 0.1).max(0.5);
-                }
-                if ui.button("+").clicked() {
-                    self.zoom = (self.zoom + 0.1).min(3.0);
-                }
-                ui.checkbox(&mut self.source_mode, "Source");
-                if ui.text_edit_singleline(&mut self.query).changed() {
-                    self.scan();
-                }
-                if let Some(p) = self.current.clone() {
-                    ui.menu_button("Color", |ui| {
-                        for (name, value) in COLORS.into_iter().chain([("None", "")]) {
-                            if ui.button(name).clicked() {
-                                if let Err(e) = persistence::update_entry(
-                                    &p.parent().unwrap().join(".mdexplore-colors.json"),
-                                    &label(&p),
-                                    (!value.is_empty()).then(|| serde_json::json!(value)),
-                                ) {
-                                    self.status = e.to_string();
-                                }
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            });
-        });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.label(&self.status);
-        });
-        egui::Panel::left("tree")
-            .default_size(330.0)
-            .resizable(true)
-            .show(ui, |ui| {
-                ui.label(self.root.display().to_string());
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let root = self.root.clone();
-                    self.tree(ui, &root);
-                });
-            });
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::both().show(ui, |ui| {
-                ui.style_mut().override_font_id =
-                    Some(egui::FontId::proportional(16.0 * self.zoom));
-                if self.source_mode {
-                    let q = Query::new(&self.query, 50);
-                    let mut job = egui::text::LayoutJob::default();
-                    let normal = egui::TextFormat {
-                        font_id: egui::FontId::monospace(14.0 * self.zoom),
-                        color: ui.visuals().text_color(),
-                        ..Default::default()
-                    };
-                    let mut pos = 0;
-                    for r in q.highlight_ranges(&self.doc.source) {
-                        job.append(&self.doc.source[pos..r.start], 0.0, normal.clone());
-                        let mut f = normal.clone();
-                        f.background = egui::Color32::YELLOW;
-                        f.color = egui::Color32::BLACK;
-                        job.append(&self.doc.source[r.clone()], 0.0, f);
-                        pos = r.end;
-                    }
-                    job.append(&self.doc.source[pos..], 0.0, normal);
-                    ui.label(job);
-                } else {
-                    for (uri, data) in &self.doc.diagrams {
-                        ctx.include_bytes(uri.clone(), data.clone());
-                    }
-                    CommonMarkViewer::new().show(ui, &mut self.cache, &self.doc.preview);
-                }
-            });
-        });
-        if self.show_root {
-            let mut open = true;
-            egui::Window::new("Choose root")
-                .open(&mut open)
-                .show(&ctx, |ui| {
-                    ui.text_edit_singleline(&mut self.root_input);
-                    for p in persistence::recent_roots(&persistence::read_config(
-                        &persistence::home().join(".mdexplore.cfg"),
-                    )) {
-                        if ui.button(p.display().to_string()).clicked() {
-                            self.root_input = p.display().to_string();
-                        }
-                    }
-                    if ui.button("Open").clicked() {
-                        if let Ok(p) = PathBuf::from(&self.root_input).canonicalize() {
-                            if p.is_dir() {
-                                self.root = p;
-                                self.refresh();
-                                self.show_root = false;
-                            }
-                        }
-                    }
-                });
-            self.show_root &= open;
-        }
-        if self.show_copy {
-            let mut open = true;
-            egui::Window::new("Copy to directory")
-                .open(&mut open)
-                .show(&ctx, |ui| {
-                    ui.text_edit_singleline(&mut self.copy_input);
-                    if ui.button("Copy").clicked() {
-                        self.copy();
-                        self.show_copy = false;
-                    }
-                });
-            self.show_copy &= open;
-        }
-        if self.show_forms {
-            let mut open = true;
-            egui::Window::new("Markdown form")
-                .open(&mut open)
-                .show(&ctx, |ui| match forms::parse(&self.doc.source) {
-                    Ok(fields) if !fields.is_empty() => {
-                        self.field_index = self.field_index.min(fields.len() - 1);
-                        let before = self.field_index;
-                        egui::ComboBox::from_id_salt("field")
-                            .selected_text(&fields[self.field_index].id)
-                            .show_ui(ui, |ui| {
-                                for (i, f) in fields.iter().enumerate() {
-                                    ui.selectable_value(&mut self.field_index, i, &f.id);
-                                }
-                            });
-                        if before != self.field_index {
-                            self.field();
-                        }
-                        let f = &fields[self.field_index];
-                        if f.kind == forms::Kind::Check {
-                            ui.checkbox(&mut self.checked, &f.label);
-                        } else if f.kind == forms::Kind::Field {
-                            ui.text_edit_singleline(&mut self.draft);
-                        } else {
-                            ui.text_edit_multiline(&mut self.draft);
-                        }
-                        if ui.button("Save field").clicked() {
-                            if let Some(p) = self.current.clone() {
-                                let value = if f.kind == forms::Kind::Check {
-                                    serde_json::json!(self.checked)
-                                } else {
-                                    serde_json::json!(self.draft)
-                                };
-                                match forms::save(&p, &self.doc.source, &f.id, &value) {
-                                    Ok(_) => {
-                                        self.open(p);
-                                        self.show_forms = false;
-                                    }
-                                    Err(e) => self.status = e.to_string(),
-                                }
-                            }
-                        }
-                    }
-                    Ok(_) => {
-                        ui.label("No editable fields");
-                    }
-                    Err(e) => {
-                        ui.label(e.to_string());
-                    }
-                });
-            self.show_forms &= open;
-        }
+
+/// Window class on X11 and app id on Wayland. It differs from the Python app's,
+/// so that a desktop's dock keeps the two apart; `install-update.sh` writes a
+/// launcher that names it.
+const WINDOW_ID: &str = "mdexplore-rust";
+
+fn run(root: &Path, file: Option<PathBuf>, debug: bool) -> eframe::Result {
+    if debug {
+        eprintln!("root {}, config {:?}", root.display(), store::config_path("mdexplore"));
     }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = persistence::remember_root(&persistence::home().join(".mdexplore.cfg"), &self.root);
-    }
-}
-fn main() {
-    let mut args = std::env::args().skip(1);
-    let target = match args.next() {
-        Some(a) if a == "--version" => {
-            println!("mdexplore-rust {}", env!("CARGO_PKG_VERSION"));
-            return;
-        }
-        Some(a) if a == "--help" || a == "-h" => {
-            println!("Usage: mdexplore-rust [PATH] | --render-html FILE | --version");
-            return;
-        }
-        Some(a) if a == "--render-html" => {
-            let p = args.next().expect("Missing file");
-            match fs::read_to_string(&p) {
-                Ok(s) => println!("{}", render::render(&s, &p)),
-                Err(e) => {
-                    eprintln!("{e}");
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
-        a => a,
-    };
-    let home = persistence::home();
-    let cfg = persistence::read_config(&home.join(".mdexplore.cfg"));
-    let path = target
-        .map(|s| {
-            url::Url::parse(&s)
-                .ok()
-                .and_then(|u| u.to_file_path().ok())
-                .unwrap_or_else(|| PathBuf::from(s))
-        })
-        .or_else(|| cfg["default_root"].as_str().map(PathBuf::from))
-        .unwrap_or(home.clone());
-    let file = path.canonicalize().ok().filter(|p| markdown(p));
-    let root = if path.is_file() {
-        path.parent().unwrap_or(&home).to_owned()
-    } else {
-        path
-    };
-    let root = root
-        .canonicalize()
-        .ok()
-        .filter(|p| p.is_dir())
-        .unwrap_or(home);
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]),
-        ..Default::default()
-    };
-    if let Err(e) = eframe::run_native(
-        "mdexplore-rust",
+    let icon = icons::window_icon(include_bytes!("../../mdexplor-icon.png")).unwrap_or_default();
+    let viewport = egui::ViewportBuilder::default()
+        .with_app_id(WINDOW_ID)
+        .with_title(format!("mdexplore - {}", root.display()))
+        .with_inner_size([1848.0, 980.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_icon(icon);
+    let options = eframe::NativeOptions { viewport, persist_window: false, ..Default::default() };
+    eframe::run_native(
+        "mdexplore",
         options,
         Box::new(move |cc| {
-            egui_extras::install_image_loaders(&cc.egui_ctx);
-            Ok(Box::new(App::new(root, file)))
+            let mut app = app::App::new(&cc.egui_ctx, root);
+            if let Some(file) = &file {
+                app.go_to(file);
+            }
+            Ok(Box::new(app))
         }),
-    ) {
-        eprintln!("{e}");
-        std::process::exit(1);
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Result<Option<Args>, String> {
+        parse(list.iter().map(|a| (*a).into()))
+    }
+
+    #[test]
+    fn command_lines() {
+        assert!(args(&[]).unwrap().unwrap().path.is_none());
+        let found = args(&["--mermaid-backend", "rust", "--debug", "file:///tmp/a%20b"]).unwrap().unwrap();
+        assert_eq!((found.path.unwrap(), found.debug), ("/tmp/a b".into(), true));
+        let (source, output) = args(&["--export-pdf", "x/a.md"]).unwrap().unwrap().export.unwrap();
+        assert_eq!((source, output), ("x/a.md".into(), "x/a.pdf".into()));
+        for bad in [&["--nope"][..], &["a", "b"], &["--export-pdf"], &["--mermaid-backend=c"]] {
+            assert!(args(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn files_open_their_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        std::fs::write(root.join("a.md"), "x").unwrap();
+        assert_eq!(starting_point(root.clone()).unwrap(), (root.clone(), None));
+        assert_eq!(starting_point(root.join("a.md")).unwrap(), (root.clone(), Some(root.join("a.md"))));
+        assert!(starting_point(root.join("b")).unwrap_err().starts_with("Path does not exist"));
     }
 }

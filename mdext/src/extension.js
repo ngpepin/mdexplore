@@ -33,6 +33,7 @@ function activate(context) {
       }
     }),
     { dispose: () => coordinator.dispose() },
+    diagramRenderers,
   );
 
   coordinator.onActiveEditorChanged(vscode.window.activeTextEditor);

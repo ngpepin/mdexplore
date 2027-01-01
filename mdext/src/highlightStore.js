@@ -1,9 +1,13 @@
 'use strict';
 
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
 const HIGHLIGHTING_FILE_NAME = '.mdexplore-highlighting.json';
+const MAX_ANCHOR_LENGTH = 480;
+const LOCK_TIMEOUT_MS = 5000;
 const PREVIEW_HIGHLIGHT_KIND_NORMAL = 'normal';
 const PREVIEW_HIGHLIGHT_KIND_IMPORTANT = 'important';
 const PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW = 'preview_text_v2';
@@ -24,7 +28,26 @@ function normalizeHighlightKind(kind) {
 
 function normalizeAnchorText(value) {
   const text = String(value || '').replace(/\s+/g, ' ').trim();
-  return text.length >= 3 ? text.slice(0, 480) : '';
+  return text.length >= 3 ? text.slice(0, MAX_ANCHOR_LENGTH) : '';
+}
+
+// The text that finds a highlight again after an edit. A range longer than the
+// text kept for it has `anchor_start` instead, as in the Rust programs: taking
+// the beginning for the whole would shorten the highlight.
+function anchorFields(text, isStart = false) {
+  const anchor = normalizeAnchorText(text);
+  if (!anchor) {
+    return {};
+  }
+  const cut = String(text).replace(/\s+/g, ' ').trim().length > anchor.length;
+  return isStart || cut ? { anchor_start: anchor } : { anchor_text: anchor };
+}
+
+function entryAnchorFields(entry) {
+  // A text that Python or an older version cut without a sign stays as it is:
+  // it may also be the source of the blocks around the highlight.
+  const text = normalizeAnchorText(entry.anchor_text);
+  return text ? { anchor_text: text } : anchorFields(entry.anchor_start, true);
 }
 
 function newHighlightId() {
@@ -38,14 +61,27 @@ function pathDirectoryAndName(documentPath) {
   if (!rawPath) {
     return null;
   }
-  const fileName = path.basename(rawPath);
+  const realPath = canonicalPath(rawPath);
+  const fileName = path.basename(realPath);
   if (!fileName) {
     return null;
   }
-  return {
-    directory: path.resolve(path.dirname(rawPath)),
-    fileName,
-  };
+  return { directory: path.dirname(realPath), fileName };
+}
+
+// A symbolic link and its original are one document, as in mdexplore, so what
+// is saved with it belongs beside the original.
+function canonicalPath(documentPath) {
+  const absolute = path.resolve(String(documentPath || ''));
+  try {
+    return fs.realpathSync(absolute);
+  } catch {
+    try {
+      return path.join(fs.realpathSync(path.dirname(absolute)), path.basename(absolute));
+    } catch {
+      return absolute;
+    }
+  }
 }
 
 function highlightingFilePath(documentPath) {
@@ -80,11 +116,8 @@ function normalizeHighlightEntries(rawEntries) {
       start,
       end,
       kind: normalizeHighlightKind(item.kind),
+      ...entryAnchorFields({ ...item, start, end }),
     };
-    const anchorText = normalizeAnchorText(item.anchor_text);
-    if (anchorText) {
-      entry.anchor_text = anchorText;
-    }
     const offsetSpace = typeof item.offset_space === 'string'
       ? item.offset_space.trim().toLowerCase()
       : '';
@@ -116,8 +149,15 @@ function normalizeHighlightEntries(rawEntries) {
       continue;
     }
     if (previous.kind === entry.kind && entry.start <= previous.end) {
-      previous.start = Math.min(previous.start, entry.start);
-      previous.end = Math.max(previous.end, entry.end);
+      if (entry.end > previous.end) {
+        previous.end = entry.end;
+        // What was the whole text is now the beginning of it.
+        previous.anchor_start ??= previous.anchor_text;
+        delete previous.anchor_text;
+        if (!previous.anchor_start) {
+          delete previous.anchor_start;
+        }
+      }
       continue;
     }
     merged.push(entry);
@@ -219,55 +259,139 @@ async function atomicWriteText(filePath, text) {
   }
 }
 
-async function saveHighlightEntries(documentPath, entries) {
+/** Take the lock that mdexplore and docexplore use, and return its release.
+ * Node.js has no flock(), so the `flock` program of util-linux holds it until
+ * its input is closed, also if this process ends. Without that program, as
+ * outside Linux, there is no other program to wait for.
+ */
+function acquireSidecarLock(filePath) {
+  return new Promise((resolve, reject) => {
+    const holder = spawn('flock', ['-x', `${filePath}.lock`, 'sh', '-c', 'echo locked; exec cat >/dev/null'], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const release = () => holder.stdin.end();
+    const timer = setTimeout(() => {
+      holder.kill();
+      reject(new Error('Another program is saving highlights in this folder.'));
+    }, LOCK_TIMEOUT_MS);
+    holder.stdin.on('error', () => undefined);
+    holder.once('error', (error) => {
+      clearTimeout(timer);
+      if (error.code === 'ENOENT') {
+        resolve(() => undefined);
+      } else {
+        reject(error);
+      }
+    });
+    holder.stdout.once('data', () => {
+      clearTimeout(timer);
+      resolve(release);
+    });
+    holder.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error(`Unable to acquire sidecar lock: ${filePath}.lock`));
+    });
+  });
+}
+
+// Saves of this process wait for each other even without the lock program.
+let lastSave = Promise.resolve();
+
+function withSidecarLock(filePath, work) {
+  const save = lastSave.then(async () => {
+    const release = await acquireSidecarLock(filePath);
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  });
+  lastSave = save.catch(() => undefined);
+  return save;
+}
+
+function comparePlain(left, right) {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
+}
+
+// The text Python writes: sorted names and ASCII only, so that the programs do
+// not rewrite each other's files for nothing.
+function sidecarText(files) {
+  const sorted = (value) => {
+    if (Array.isArray(value)) {
+      return value.map(sorted);
+    }
+    if (!value || typeof value !== 'object') {
+      return value;
+    }
+    return Object.fromEntries(Object.keys(value).sort(comparePlain).map((key) => [key, sorted(value[key])]));
+  };
+  const text = JSON.stringify(sorted({ files }), null, 2);
+  return `${text.replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`;
+}
+
+/** Change the highlights of one document. `change` gets the entries that are
+ * saved at that moment, so nothing another program added is lost; entries of
+ * other documents stay as they are.
+ */
+async function updateHighlightEntries(documentPath, change) {
   const resolved = pathDirectoryAndName(documentPath);
   if (!resolved) {
     return [];
   }
-  const normalized = cloneEntries(entries);
   const filePath = path.join(resolved.directory, HIGHLIGHTING_FILE_NAME);
-  const payload = await readSidecarPayload(filePath);
-  const files = payloadFilesMap(payload);
-  const nextFiles = {};
-
-  for (const [rawName, rawEntries] of Object.entries(files)) {
-    const rawBaseName = path.basename(String(rawName || ''));
-    if (!rawBaseName || rawBaseName === resolved.fileName) {
-      continue;
+  return withSidecarLock(filePath, async () => {
+    const files = payloadFilesMap(await readSidecarPayload(filePath));
+    const nextFiles = {};
+    let rawEntries = [];
+    for (const [rawName, value] of Object.entries(files)) {
+      if (path.basename(String(rawName || '')) === resolved.fileName) {
+        rawEntries = Array.isArray(value) ? value : [];
+      } else if (rawName) {
+        nextFiles[rawName] = value;
+      }
     }
-    const normalizedEntries = normalizeHighlightEntries(rawEntries);
-    if (normalizedEntries.length) {
-      nextFiles[rawBaseName] = normalizedEntries;
+    const saved = normalizeHighlightEntries(rawEntries);
+    const next = cloneEntries(change(tagLegacyUntypedEntries(rawEntries, saved)));
+    if (next.length ? JSON.stringify(next) === JSON.stringify(rawEntries) : !rawEntries.length) {
+      return next;
     }
-  }
+    if (next.length) {
+      nextFiles[resolved.fileName] = next;
+    }
+    if (Object.keys(nextFiles).length) {
+      await atomicWriteText(filePath, sidecarText(nextFiles));
+    } else {
+      await fsp.rm(filePath, { force: true });
+    }
+    return next;
+  });
+}
 
-  if (normalized.length) {
-    nextFiles[resolved.fileName] = normalized;
-  }
+async function saveHighlightEntries(documentPath, entries) {
+  return updateHighlightEntries(documentPath, () => entries);
+}
 
-  const orderedFiles = Object.fromEntries(
-    Object.keys(nextFiles)
-      .sort((left, right) => left.localeCompare(right))
-      .map((fileName) => [fileName, nextFiles[fileName]]),
-  );
-
-  if (!Object.keys(orderedFiles).length) {
-    await fsp.unlink(filePath).catch(() => undefined);
-    return [];
-  }
-
-  await atomicWriteText(
-    filePath,
-    `${JSON.stringify({ files: orderedFiles }, null, 2)}\n`,
-  );
-  return normalized;
+/** Saved highlights at the places where the preview found them again. */
+function moveHighlightEntries(entries, resolvedEntries) {
+  const found = new Map(normalizeHighlightEntries(resolvedEntries).map((entry) => [entry.id, entry]));
+  return entries.map((entry) => {
+    const moved = found.get(entry.id);
+    if (!moved || (moved.start === entry.start && moved.end === entry.end && moved.offset_space === entry.offset_space)) {
+      return entry;
+    }
+    const { anchor_text: _text, anchor_start: _start, legacy_offset_untyped: _untyped, ...rest } = entry;
+    return { ...rest, start: moved.start, end: moved.end, offset_space: moved.offset_space, ...entryAnchorFields(moved) };
+  });
 }
 
 function replaceHighlightRange(entries, start, end, kind, anchorText = '') {
   const safeStart = Math.max(0, Math.floor(Number(start) || 0));
   const safeEnd = Math.max(safeStart + 1, Math.floor(Number(end) || 0));
   const normalizedKind = normalizeHighlightKind(kind);
-  const normalizedAnchorText = normalizeAnchorText(anchorText);
   const existingEntries = cloneEntries(entries);
   const updated = [];
 
@@ -275,7 +399,7 @@ function replaceHighlightRange(entries, start, end, kind, anchorText = '') {
     const entryStart = entry.start;
     const entryEnd = entry.end;
     const entryKind = normalizeHighlightKind(entry.kind);
-    const entryAnchorText = normalizeAnchorText(entry.anchor_text);
+    const entryAnchor = entryAnchorFields(entry);
     if (entryEnd <= safeStart || entryStart >= safeEnd) {
       const preserved = {
         id: entry.id || newHighlightId(),
@@ -285,10 +409,8 @@ function replaceHighlightRange(entries, start, end, kind, anchorText = '') {
         offset_space: typeof entry.offset_space === 'string' && entry.offset_space.trim()
           ? entry.offset_space.trim().toLowerCase()
           : PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW,
+        ...entryAnchor,
       };
-      if (entryAnchorText) {
-        preserved.anchor_text = entryAnchorText;
-      }
       updated.push(preserved);
       continue;
     }
@@ -300,9 +422,6 @@ function replaceHighlightRange(entries, start, end, kind, anchorText = '') {
         kind: entryKind,
         offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW,
       };
-      if (entryAnchorText) {
-        leftEntry.anchor_text = entryAnchorText;
-      }
       updated.push(leftEntry);
     }
     if (entryEnd > safeEnd) {
@@ -313,9 +432,6 @@ function replaceHighlightRange(entries, start, end, kind, anchorText = '') {
         kind: entryKind,
         offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW,
       };
-      if (entryAnchorText) {
-        rightEntry.anchor_text = entryAnchorText;
-      }
       updated.push(rightEntry);
     }
   }
@@ -326,10 +442,8 @@ function replaceHighlightRange(entries, start, end, kind, anchorText = '') {
     end: safeEnd,
     kind: normalizedKind,
     offset_space: PREVIEW_HIGHLIGHT_OFFSET_SPACE_PREVIEW,
+    ...anchorFields(anchorText),
   };
-  if (normalizedAnchorText) {
-    nextEntry.anchor_text = normalizedAnchorText;
-  }
   updated.push(nextEntry);
   return normalizeHighlightEntries(updated);
 }
@@ -348,9 +462,12 @@ module.exports = {
   normalizeHighlightKind,
   normalizeHighlightEntries,
   pathDirectoryAndName,
+  canonicalPath,
   highlightingFilePath,
   loadHighlightEntries,
   saveHighlightEntries,
+  updateHighlightEntries,
+  moveHighlightEntries,
   replaceHighlightRange,
   newHighlightId,
 };

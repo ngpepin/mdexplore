@@ -8,10 +8,12 @@ const { SEARCH_CLOSE_WORD_GAP, extractSearchTerms, extractNearTermGroups } = req
 const {
   PREVIEW_HIGHLIGHT_KIND_IMPORTANT,
   PREVIEW_HIGHLIGHT_KIND_NORMAL,
+  canonicalPath,
   loadHighlightEntries,
+  moveHighlightEntries,
   normalizeHighlightEntries,
   replaceHighlightRange,
-  saveHighlightEntries,
+  updateHighlightEntries,
 } = require('./highlightStore');
 const { renderMarkdown } = require('./renderer');
 const { PdfExporter } = require('./pdfExporter');
@@ -28,10 +30,6 @@ const PREVIEW_FONT_GC_KEY = 'mdExt.previewFontSizes.lastGc.v1';
 const PREVIEW_FONT_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 const PREVIEW_FONT_GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const PREVIEW_FONT_MAX_ENTRIES = 500;
-
-function entriesSignature(entries) {
-  return JSON.stringify(normalizeHighlightEntries(entries));
-}
 
 function escapeRegexCharacter(character) {
   return '\\^$.*+?()[]{}|'.includes(character) ? `\\${character}` : character;
@@ -166,9 +164,21 @@ class PreviewCoordinator {
   }
 
   attachMessages(surface) {
+    // VS Code gives messages to a page that takes longer than 200 ms to load
+    // before its scripts can receive them, so they would be lost.
+    let pageLoaded;
+    surface.loaded = new Promise((resolve) => { pageLoaded = resolve; });
+    let wasLoaded = false;
     surface.webview.onDidReceiveMessage(async (message) => {
       const type = String(message?.type || '');
-      if (type === 'saveFormField') {
+      if (type === 'ready') {
+        pageLoaded();
+        if (wasLoaded) {
+          // The page was loaded anew and is empty.
+          await this.renderSurface(surface);
+        }
+        wasLoaded = true;
+      } else if (type === 'saveFormField') {
         await this.saveFormField(surface, message);
       } else if (type === 'refresh') {
         await this.renderSurface(surface);
@@ -197,6 +207,12 @@ class PreviewCoordinator {
         });
       } else if (type === 'persistentHighlightsResolved') {
         await this.onPersistentHighlightsResolved(surface, message.entries);
+      } else if (type === 'renderDiagram') {
+        const drawn = message.renderer === 'plantuml'
+          ? this.diagramRenderers.renderPlantUml(message.source)
+          : this.diagramRenderers.renderWithMmdr(message.source, message.theme);
+        const result = await drawn.catch((error) => ({ svg: '', error: String(error?.message || error) }));
+        surface.webview.postMessage({ type: 'renderedDiagram', request: message.request, ...result });
       } else if (type === 'createPdf') {
         await this.createPdf(surface, String(message.html || ''));
       } else if (type === 'openSource') {
@@ -545,6 +561,8 @@ class PreviewCoordinator {
         result.formRevision = await documentRevision(document.uri.fsPath, markdown);
       }
       const persistentHighlights = await loadHighlightEntries(document.uri.fsPath);
+      surface.resolvedHighlights = [];
+      await surface.loaded;
       const scrollLine = this.clampDocumentLine(document, this.anchorLineForUri(document.uri));
       if (surface.disposed || this.renderGeneration.get(surface) !== generation) {
         return;
@@ -565,6 +583,7 @@ class PreviewCoordinator {
         revision: document.version,
       });
     } catch (error) {
+      await surface.loaded;
       if (!surface.disposed && this.renderGeneration.get(surface) === generation) {
         surface.webview.postMessage({
           type: 'renderError',
@@ -993,7 +1012,12 @@ class PreviewCoordinator {
       return;
     }
     const normalizedEntries = normalizeHighlightEntries(entries);
-    for (const surface of this.matchingSurfaces(uri)) {
+    // The original and its symbolic links share their highlights.
+    const document = uri.fsPath ? canonicalPath(uri.fsPath) : '';
+    const surfaces = [this.activitySurface, ...this.customSurfaces].filter((surface) => surface?.uri
+      && !surface.disposed
+      && (surface.uri.toString() === uri.toString() || (document && surface.uri.fsPath && canonicalPath(surface.uri.fsPath) === document)));
+    for (const surface of surfaces) {
       if (surface === originSurface) {
         continue;
       }
@@ -1016,15 +1040,13 @@ class PreviewCoordinator {
     }
 
     try {
-      const currentEntries = await loadHighlightEntries(surface.uri.fsPath);
-      const updatedEntries = replaceHighlightRange(
-        currentEntries,
+      const savedEntries = await updateHighlightEntries(surface.uri.fsPath, (currentEntries) => replaceHighlightRange(
+        moveHighlightEntries(currentEntries, surface.resolvedHighlights),
         start,
         end,
         details?.kind || PREVIEW_HIGHLIGHT_KIND_NORMAL,
         details?.selectedText || '',
-      );
-      const savedEntries = await saveHighlightEntries(surface.uri.fsPath, updatedEntries);
+      ));
       this.syncPersistentHighlights(surface.uri, savedEntries);
       this.postSurfaceStatus(
         surface,
@@ -1037,21 +1059,13 @@ class PreviewCoordinator {
     }
   }
 
-  async onPersistentHighlightsResolved(surface, entries) {
+  onPersistentHighlightsResolved(surface, entries) {
     if (!surface?.uri?.fsPath) {
       return;
     }
-    const normalizedEntries = normalizeHighlightEntries(entries);
-    try {
-      const currentEntries = await loadHighlightEntries(surface.uri.fsPath);
-      if (entriesSignature(currentEntries) === entriesSignature(normalizedEntries)) {
-        return;
-      }
-      const savedEntries = await saveHighlightEntries(surface.uri.fsPath, normalizedEntries);
-      this.syncPersistentHighlights(surface.uri, savedEntries, surface);
-    } catch {
-      this.postSurfaceStatus(surface, 'Highlight could not be saved', true);
-    }
+    // Looking at a document does not change its file; the places are saved
+    // with the next highlight.
+    surface.resolvedHighlights = normalizeHighlightEntries(entries);
   }
 
   syncPreviewScroll(uri, line, originSurface = null) {

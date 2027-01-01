@@ -105,11 +105,12 @@ if [[ -x node_modules/.bin/esbuild && -x node_modules/.bin/vsce ]] && npm ls --o
 fi
 
 mapfile -d '' BUILD_FILES < <(find src -type f -name '*.js' -print0 | LC_ALL=C sort -z)
-BUILD_FILES+=(package.json package-lock.json ../assets/js/preview/form_fields.js ../assets/js/preview/dil_widgets.js ../assets/css/preview/dil_widgets.css ../assets/css/preview/atlas.css ../MARKDOWN-FORMS.md)
+mapfile -d '' -O "${#BUILD_FILES[@]}" BUILD_FILES < <(find ../mdexplore-rust/assets/renderers -type f -print0 | LC_ALL=C sort -z)
+BUILD_FILES+=(build.js package.json package-lock.json ../assets/js/preview/form_fields.js ../assets/js/preview/dil_widgets.js ../assets/css/preview/dil_widgets.css ../assets/css/preview/atlas.css ../MARKDOWN-FORMS.md)
 BUILD_HASH="$(fingerprint "${BUILD_FILES[@]}")"
-output_hash() { fingerprint dist/extension.js media/formFields.js media/dilWidgets.js media/dilWidgets.css media/atlas.css MARKDOWN-FORMS.md; }
+output_hash() { fingerprint dist/extension.js dist/plantUmlWorker.js vendor/renderers/mermaid/mermaid.min.js vendor/renderers/plantuml/plantuml.js media/formFields.js media/dilWidgets.js media/dilWidgets.css media/atlas.css MARKDOWN-FORMS.md; }
 build_ready=false
-if [[ "$deps_ready" == true && -f dist/extension.js && "$(read_stamp "$BUILD_STAMP")" == "$BUILD_HASH" && "$(read_stamp "$OUTPUT_STAMP")" == "$(output_hash)" ]]; then
+if [[ "$deps_ready" == true && -f dist/extension.js && -f dist/plantUmlWorker.js && -f vendor/renderers/plantuml/plantuml.js && "$(read_stamp "$BUILD_STAMP")" == "$BUILD_HASH" && "$(read_stamp "$OUTPUT_STAMP")" == "$(output_hash)" ]]; then
   build_ready=true
 fi
 
