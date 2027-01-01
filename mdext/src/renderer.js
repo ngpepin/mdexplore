@@ -10,7 +10,7 @@ const hljs = require('highlight.js');
 const { detectLanguage } = require('./codeLanguage');
 const sanitizeHtml = require('sanitize-html');
 const { installCallouts } = require('./callouts');
-const { installDollarMath } = require('./dollarMath');
+const { installDollarMath, mayHaveFormulas } = require('./dollarMath');
 const { normalizeExportArtifacts } = require('./exportArtifacts');
 const { escapeHtml, sha1, textToBase64 } = require('./utils');
 
@@ -31,6 +31,9 @@ function showHidingTags(html) {
  * list into a copyright sign, and the path `../a` into `…/a`.
  */
 function replaceDashesAndEllipses(state) {
+  if (!state.md.options.typographer) {
+    return;
+  }
   for (const { type, children } of state.tokens) {
     let inAutolink = false;
     for (const token of type === 'inline' ? children : []) {
@@ -343,7 +346,9 @@ async function renderMarkdown({ markdown, documentPath, resolveAsset, diagramRen
     cards.push({ id, body: sanitizeRenderedMarkdown(card, true) });
     return `<div data-atlas-placeholder="${id}"></div>`;
   });
-  let body = md.render(normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(cardSource), embeddedSvgs)));
+  const text = normalizeDilMarkdown(extractRawSvgBlocks(renderKnownDilWidgets(cardSource), embeddedSvgs));
+  md.set({ typographer: !mayHaveFormulas(text) });
+  let body = md.render(text);
 
   for (const embeddedSvg of embeddedSvgs) {
     const result = typeof diagramRenderers?.renderEmbeddedSvg === 'function'

@@ -1,5 +1,8 @@
 # pdfexplore Notes
 
+These notes are about the Python program. [AGENTS.md](../AGENTS.md) at the root has the
+layout of the repository, whose main program is docexplore, in Rust.
+
 ## Mission
 
 - Keep `pdfexplore` read-only for source PDFs; persist only sidecar metadata.

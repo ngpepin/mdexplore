@@ -53,8 +53,11 @@ test('bundled rendering assets exist', () => {
     '../mdexplore-rust/assets/renderers/mermaid/mermaid.min.js',
     '../mdexplore-rust/assets/renderers/plantuml/plantuml.js',
     'media/vendor/tex-svg.js',
-    'bin/linux-x64/mmdr',
   ];
+  // mmdr is not in the repository, and mdExt works without it.
+  if (fs.existsSync(path.join(root, 'bin/linux-x64/mmdr'))) {
+    assets.push('bin/linux-x64/mmdr');
+  }
   for (const asset of assets) {
     const absolute = path.join(root, asset);
     assert.equal(fs.existsSync(absolute), true, `${asset} should exist`);

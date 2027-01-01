@@ -1,7 +1,7 @@
 # mdexplore-rust
 
 mdexplore as one Rust executable: no Python, Qt, browser engine, Node.js, Java
-or TeX. The Python application in [mdexplore-python](../mdexplore-python/README.md) is unchanged, and both use
+or TeX. The Python application in [mdexplore-python](../mdexplore-python/README.md) remains, and both use
 the same configuration and sidecar files, so they can be used side by side.
 
 [PARITY.md](PARITY.md) lists what differs from the Python application.

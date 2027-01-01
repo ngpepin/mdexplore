@@ -454,7 +454,7 @@ class HfindCliTests(unittest.TestCase):
                 "nicolas appears near the top\n"
                 + " ".join(["gap"] * 60)
                 + "\n"
-                "email npepin@umiquity.com is far away\n",
+                "email pepin@example.com is far away\n",
                 encoding="utf-8",
             )
 

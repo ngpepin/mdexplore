@@ -40,6 +40,25 @@ function isMistakenMath(tex) {
   return !COMMAND.test(tex) && (CODE.test(tex) || count(tex, /[([]/g) !== count(tex, /[)\]]/g));
 }
 
+const DISPLAY = /(?:^|[^\\])\$\$(?:[^]+?[^\\]|[^\\])\$\$/;
+
+/** Whether a document may contain formulas. The other programs then leave its
+ * quotes, dots and dashes as they were typed, and the places of highlights
+ * depend on it. The same test as `math_hint` in mdexplore-rust/src/markdown.rs.
+ */
+function mayHaveFormulas(text) {
+  if (DISPLAY.test(text)) {
+    return true;
+  }
+  for (const { index } of text.matchAll(/(?<![\\\p{N}])\$(?!\$)/gu)) {
+    const [, tex, next] = /^\$((?:\\\$|[^$\n])*)(?<!\\)\$([^]?)/u.exec(text.slice(index, index + 850)) || [];
+    if (tex && Array.from(tex).length <= 401 && !/\p{N}/u.test(next)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function findUnescaped(source, mark, from) {
   for (let at = source.indexOf(mark, from); at >= 0; at = source.indexOf(mark, at + 1)) {
     let slashes = 0;
@@ -147,4 +166,4 @@ function installDollarMath(md) {
   };
 }
 
-module.exports = { installDollarMath, isMistakenMath };
+module.exports = { installDollarMath, isMistakenMath, mayHaveFormulas };

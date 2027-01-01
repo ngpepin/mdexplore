@@ -2,7 +2,8 @@
 
 This document provides a subsystem-level PlantUML view of the current
 `mdexplore` implementation across `mdexplore.py`, `mdexplore.sh`, and
-`mdexplore_app/*`.
+`mdexplore_app/*`. It is about the Python program in this folder, not about the Rust
+programs, among them [docexplore](../README.md) at the root of the repository.
 All diagrams are embedded so they can be rendered directly by mdexplore (or any Markdown viewer with PlantUML support).
 
 Detailed render/caching forks (GUI vs PDF, JS Mermaid vs Rust Mermaid, cache mode

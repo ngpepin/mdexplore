@@ -139,7 +139,8 @@ The project currently uses a hybrid architecture:
 - `mdexplore.sh` manages environment setup and launch behavior.
 - `mdexplore.settings.json` externalizes many tuning values.
 
-These files are in `mdexplore-python/`, except for `assets/`, `test/` and
+The root of the repository is docexplore, a program in Rust; this course is about
+the original application in Python. Its files are in `mdexplore-python/`, except for `assets/`, `test/` and
 `mdexplore.settings.json`, which are at the root of the repository because other
 programs use them, too.
 

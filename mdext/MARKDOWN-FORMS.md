@@ -79,7 +79,7 @@ Use `____` for an empty answer. Fields store **plain text**: Markdown punctuatio
 
 ## User acceptance test
 
-Use a **copy** of `CRA-Call-Script-Kashana-Indromohan.md` from the insolvency repository for practice so fictional results never enter the actual call record.
+Use a **copy** of a document with form fields for practice, such as a call script, so fictional results never enter the actual record.
 
 1. In VS Code, reload after installing mdext 0.1.18. Open the copy with **mdExt Markdown Preview**. In desktop mdexplore, restart and open the same copy.
 2. Scroll to **Call results**. Confirm response cells, checkboxes and the notes area are gray; the read-aloud script and financial figures are ordinary text.

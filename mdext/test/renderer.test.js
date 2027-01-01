@@ -7,7 +7,12 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { renderMarkdown, diagramShell } = require('../src/renderer');
 const { DiagramRenderers } = require('../src/diagramRenderers');
+const { mayHaveFormulas } = require('../src/dollarMath');
 const { resolveRelativeFile, isMarkdownPath } = require('../src/utils');
+
+// A reported document, which is not in the repository.
+const aigile = path.join(__dirname, '../../issues/SVG-rendering/2026-11-02 Create AIgile Summary.md');
+const noAigile = !fs.existsSync(aigile) && 'the reported document is not in the repository';
 
 const fakeRenderers = {
   mermaidChoice: () => ({ renderer: 'javascript', choice: true }),
@@ -118,8 +123,8 @@ test('embedded SVG sanitizer and cache reuse unchanged sources and invalidate ch
   assert.match(decoded, />safe</);
 });
 
-test('renders both legacy SVG diagrams from the reported Markdown issue', async () => {
-  const source = fs.readFileSync(path.join(__dirname, '../../issues/SVG-rendering/2026-11-02 Create AIgile Summary.md'), 'utf8');
+test('renders both legacy SVG diagrams from the reported Markdown issue', { skip: noAigile }, async () => {
+  const source = fs.readFileSync(aigile, 'utf8');
   const context = { asAbsolutePath(relativePath) { return path.join(__dirname, relativePath); } };
   const renderers = new DiagramRenderers(context, () => ({ get(_key, fallback) { return fallback; } }));
   const result = await renderMarkdown({
@@ -151,8 +156,8 @@ test('renders both legacy SVG diagrams from the reported Markdown issue', async 
   assert.match(images[1], /Feedback revises earlier assumptions/);
 });
 
-test('legacy ChatGPT layout in reported document renders as prose and links, not code', async () => {
-  const source = fs.readFileSync(path.join(__dirname, '../../issues/SVG-rendering/2026-11-02 Create AIgile Summary.md'), 'utf8');
+test('legacy ChatGPT layout in reported document renders as prose and links, not code', { skip: noAigile }, async () => {
+  const source = fs.readFileSync(aigile, 'utf8');
   const context = { asAbsolutePath(relativePath) { return path.join(__dirname, relativePath); } };
   const renderers = new DiagramRenderers(context, () => ({ get(_key, fallback) { return fallback; } }));
   const result = await renderMarkdown({
@@ -180,8 +185,8 @@ test('legacy ChatGPT layout in reported document renders as prose and links, not
   assert.doesNotMatch(result.body, /mdext-svg-error/);
 });
 
-test('exported AIgile readiness and 90-day roadmap become accessible safe HTML widgets', async () => {
-  const source = fs.readFileSync(path.join(__dirname, '../../issues/SVG-rendering/2026-11-02 Create AIgile Summary.md'), 'utf8');
+test('exported AIgile readiness and 90-day roadmap become accessible safe HTML widgets', { skip: noAigile }, async () => {
+  const source = fs.readFileSync(aigile, 'utf8');
   const result = await renderMarkdown({
     markdown: source,
     documentPath: '/tmp/docs/aigile.md',
@@ -407,6 +412,26 @@ test('list items and paths are not taken for typographic signs', async () => {
   const body = await render('(a) one, (c) three, (r) and (tm), ../up and ..., a -- b, x---y, +-1, --flag, https://a.b/c--d');
   const text = body.replace(/<[^>]*>/g, '').trim();
   assert.equal(text, '(a) one, (c) three, (r) and (tm), ../up and …, a – b, x—y, +-1, --flag, https://a.b/c--d');
+});
+
+test('documents with formulas keep quotes, dots and dashes as they were typed', async () => {
+  const typed = 'It\'s "so"... a -- b';
+  const shown = async (markdown) => (await render(markdown)).replace(/<[^>]*>/g, '').replaceAll('&quot;', '"').trim();
+  assert.equal(await shown(typed), 'It’s “so”… a – b');
+  assert.equal(await shown(typed + ' for $12 and $15'), 'It’s “so”… a – b for $12 and $15');
+  assert.ok((await shown(typed + ' $x$')).startsWith(typed));
+  assert.ok((await shown(typed + '\n\n$$\nx\n$$')).startsWith(typed));
+});
+
+test('formulas are suspected as in the Rust programs', () => {
+  // The cases of `prices_are_not_math` in mdexplore-rust/src/markdown.rs, and more.
+  const long = 'x'.repeat(401);
+  for (const text of ['Let $x + y$ be', '$$\nE=mc^2\n$$', 'cp $T $B', 'a $b\\$c$ d', '$' + long + '$']) {
+    assert.ok(mayHaveFormulas(text), text);
+  }
+  for (const text of ['Costs $12 and $15 today', 'From US$5 to $9.', 'a $b', 'a $b\\$ c', 'a $b\nc$ d', '$$', 'a $x$5', '$x' + long + '$']) {
+    assert.ok(!mayHaveFormulas(text), text);
+  }
 });
 
 test('mmdr is only an alternative, and tries a bad diagram once', async () => {

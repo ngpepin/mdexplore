@@ -12,7 +12,8 @@ const renderers = new DiagramRenderers({ asAbsolutePath: p => p }, {});
 const render = markdown => renderMarkdown({ markdown, documentPath: '/tmp/atlas.md', resolveAsset: (_, p) => p, diagramRenderers: renderers });
 
 for (const file of ['2026-12-03 Drug Absorption Half Lives.md', '2026-12-03 Structural Analogies of Memory Leaks.md', '2026-12-02 Identify Maya Glyphs.md']) {
-  test(`recovers real ATLAS export: ${file}`, async () => {
+  const skip = !fs.existsSync(path.join(fixtureRoot, file)) && 'the exported document is not in the repository';
+  test(`recovers real ATLAS export: ${file}`, { skip }, async () => {
     const result = await render(fs.readFileSync(path.join(fixtureRoot, file), 'utf8'));
     const maya = file.includes('Maya');
     assert.equal(result.embeddedSvgCount, maya ? 6 : 1);

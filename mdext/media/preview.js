@@ -1169,6 +1169,26 @@ async function usePrintDiagrams() {
   return () => swapped.forEach(({ canvas, nodes }) => canvas.replaceChildren(...nodes));
 }
 
+/** Draw a diagram with the other renderer. Only the first time takes long
+ * enough for a message, since finished pictures are kept.
+ */
+async function switchRenderer(shell) {
+  const rust = shell.dataset.renderer !== 'rust';
+  shell.dataset.renderer = rust ? 'rust' : 'javascript';
+  showRenderer(shell);
+  if (!drawnDiagrams.has(diagramKey(shell, pageTheme()))) {
+    const canvas = shell.querySelector('.diagram-canvas');
+    const message = document.createElement('div');
+    message.className = 'diagram-loading';
+    message.textContent = `Rendering with ${rust ? 'mmdr' : 'Mermaid'}…`;
+    // The text below should not jump.
+    canvas.style.minHeight = `${canvas.offsetHeight}px`;
+    canvas.replaceChildren(message);
+    await painted();
+  }
+  await showDiagram(shell);
+}
+
 /** Show the diagrams that are known, and placeholders for the others. */
 function initializeDiagrams(heights) {
   const missing = [];
@@ -1179,9 +1199,7 @@ function initializeDiagrams(heights) {
     const toggle = shell.querySelector('.renderer-toggle');
     toggle?.addEventListener('click', async () => {
       toggle.disabled = true;
-      shell.dataset.renderer = shell.dataset.renderer === 'rust' ? 'javascript' : 'rust';
-      showRenderer(shell);
-      await showDiagram(shell);
+      await switchRenderer(shell);
       toggle.disabled = false;
     });
     const svg = drawnDiagram(diagramKey(shell, pageTheme()));

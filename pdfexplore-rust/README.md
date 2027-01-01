@@ -1,7 +1,7 @@
 # pdfexplore-rust
 
 pdfexplore as one Rust executable, without Python, Qt, a browser engine or
-pdf.js. The Python application in `../pdfexplore` is unchanged, and both use the
+pdf.js. The Python application in `../pdfexplore` remains, and both use the
 same configuration and sidecar files, so they can be used side by side. PDF
 files are only ever read.
 

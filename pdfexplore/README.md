@@ -1,5 +1,11 @@
 # pdfexplore
 
+> [!NOTE]
+> This is the Python version, started with `pdfexplore.sh` at the root of the
+> repository. The Rust version is in [pdfexplore-rust](../pdfexplore-rust/README.md),
+> and [docexplore](../README.md), the main program at the root, shows PDF and Markdown
+> files in one window. All of them share the files beside the documents.
+
 `pdfexplore` is the read-only PDF companion to `mdexplore`, with the same UI shell and operational model where it is applicable to PDFs.
 
 It is designed for people who review many PDFs and need stable annotation/session context without touching source documents. `pdfexplore` treats the PDF file as immutable input and stores user state in sidecars so workflows remain reproducible and reversible.
@@ -183,6 +189,12 @@ It is designed for people who review many PDFs and need stable annotation/sessio
   - model receives final marker path keys for rendering.
 
 ## Run
+
+The viewer, pdf.js 4.4.168, is not in the repository. Before the first start, unpack
+`pdfjs-4.4.168-dist.zip` of the
+[pdf.js releases](https://github.com/mozilla/pdf.js/releases/tag/v4.4.168) in
+`pdfexplore/vendor/pdfjs/`, so that `pdfexplore/vendor/pdfjs/web/viewer.html` exists.
+The Rust programs do not need it.
 
 From repo root:
 
@@ -613,7 +625,7 @@ If highlight or cache badges seem wrong:
 ## Notes
 
 - PDF content remains read-only; sidecars are the only persisted metadata outputs.
-- The embedded viewer bundle is local under `pdfexplore/vendor/pdfjs/` (no remote dependency for core PDF viewing).
+- The embedded viewer bundle is local under `pdfexplore/vendor/pdfjs/`, see [Run](#run) (no remote dependency for core PDF viewing).
 
 ## Contributor Notes
 

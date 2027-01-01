@@ -142,6 +142,41 @@ const look = () => { window.seen.add(document.querySelectorAll('.mermaid-shell .
             self.assertEqual((self.state()['waiting'], self.state()['drawn'], self.state()['end']), (0, COUNT + 1, place))
             self.assertEqual(self.js('window.asked.length'), 0)
 
+    def test_switching_the_renderer_shows_progress_the_first_time(self):
+        look = """JSON.stringify((() => { const shell = document.querySelector('.mermaid-shell'); return [
+  shell.querySelector('.diagram-loading')?.textContent ?? '', shell.querySelectorAll('svg').length,
+  shell.querySelector('.renderer-toggle').textContent, shell.querySelector('.renderer-toggle').disabled,
+  Math.round(document.querySelector('h2').getBoundingClientRect().top)]; })())"""
+        click = "document.querySelector('.mermaid-shell .renderer-toggle').click(); "
+        with self.page():
+            # mmdr is not in the repository, and without it there is no button.
+            bar, button = '<div class="diagram-toolbar">', '<button class="diagram-button renderer-toggle">J</button>'
+            self.apply(self.message['body'].replace(bar + button, bar).replace(bar, bar + button))
+            self.wait(lambda: self.state()['drawn'] == COUNT)
+            QTest.qWait(200)
+            place = json.loads(self.js(look))[4]
+            self.assertEqual(json.loads(self.js(click + look)), ['Rendering with mmdr…', 0, 'R', True, place])
+            self.wait(lambda: self.js('[...diagramRequests.keys()].length') == 2)
+            self.js(ANSWER)
+            self.wait(lambda: json.loads(self.js(look))[:4] == ['', 1, 'R', False])
+            # Both pictures are there now: no message in between.
+            for letter in 'JRJ':
+                self.js("""window.messages = 0; new MutationObserver(() => {
+  window.messages += document.querySelectorAll('.mermaid-shell .diagram-loading').length;
+}).observe(document.querySelector('.mermaid-shell .diagram-canvas'), { childList: true }); 1""")
+                self.js(click + '1')
+                self.wait(lambda: json.loads(self.js(look))[:4] == ['', 1, letter, False])
+                self.assertEqual(self.js('window.messages'), 0)
+            # The official Mermaid draws in the page, which is painted first.
+            self.js('drawnDiagrams.clear(); ' + HELD)
+            self.js(click + '1')
+            self.js(ANSWER)
+            self.js('diagramRequests.clear(); 1')
+            self.wait(lambda: json.loads(self.js(look))[:4] == ['', 1, 'R', False])
+            self.assertEqual(json.loads(self.js(click + look))[:4], ['Rendering with Mermaid…', 0, 'J', True])
+            self.js('release(); 1')
+            self.wait(lambda: json.loads(self.js(look))[:4] == ['', 1, 'J', False])
+
     def test_a_pdf_has_all_diagrams(self):
         with self.page():
             self.js(HELD)

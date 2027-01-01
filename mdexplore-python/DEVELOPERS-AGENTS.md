@@ -64,7 +64,9 @@ copied-file metadata into destination sidecars.
 
 ## Repository Map
 
-This application is in `mdexplore-python/`. What it shares with the other programs
+The root of the repository is the Rust program [docexplore](../README.md), which
+shows Markdown and PDF files in one window. This application, the original
+mdexplore, is in `mdexplore-python/`. What it shares with the other programs
 is at the root of the repository, one level up: `assets/`, `mdexplor-icon.png`,
 the two `*.settings.json` files, `.venv/`, `test/`, `issues/` and `LICENSE`.
 `PROJECT_ROOT` in `mdexplore_app/constants.py` is that root. `pdfexplore` and
@@ -105,7 +107,9 @@ and search-hit pill font).
   - `assets/templates/preview/`: preview document shell/template assets.
 - `vendor/`: vendored local runtime assets (Mermaid JS, MathJax, PlantUML jar,  
 and related renderer sources/binaries when bootstrapped).
-- `test/`: sample Markdown/PDF fixtures used for manual smoke testing.
+- `test/`, `issues/`: sample documents for manual smoke testing and for some
+tests. They are private and not in the repository; tests that need them fail or
+are skipped without them.
 - `README.md`: user-facing setup and usage documentation.
 - `UML.md`: higher-level architecture, class, and activity diagrams.
 - `mdexplore.desktop.sample`: user-adaptable `.desktop` launcher template.
@@ -224,6 +228,13 @@ if changed, it must re-render instead of showing stale cached HTML.
   formulas from shell code, and `src/exportArtifacts.js` follows
   `_prepare_markdown_for_render`. `src/codeLanguage.js` follows `detect` in
   `mdexplore-rust/src/syntax.rs`.
+- Saved highlights are places in the shown text, so all programs must show the
+  same characters. Documents that may contain formulas keep `"`, `'`, `...` and
+  `--` as they were typed; `mayHaveFormulas` in `mdext/src/dollarMath.js` decides
+  it like `math_hint` in `mdexplore-rust/src/markdown.rs`. Two differences are
+  left: mdExt counts the indentation of code blocks differently, and keeps `--`
+  before a word (`--user`) in documents without formulas. They only matter for a
+  highlight whose text is not found again.
 - mdExt looks like the Rust programs, not like this one: page, callout and code
   colors come from `mdexplore-rust/src/style.rs`, highlight colors from
   `preview.rs` and `settings.rs`. `mdext/test/manifest.test.js` compares them, so
@@ -1313,13 +1324,13 @@ after launch.
 
 ```bash
 # 3) Force explicit Rust binary if needed
-MDEXPLORE_MERMAID_RS_BIN=/home/npepin/.cargo/bin/mmdr \
+MDEXPLORE_MERMAID_RS_BIN="$HOME/.cargo/bin/mmdr" \
   ./mdexplore-python/mdexplore.sh --mermaid-backend rust test
 ```
 
 ```bash
-# 4) Launch rooted at test/ and open committed Mermaid fixture UML.md
-./mdexplore-python/mdexplore.sh --mermaid-backend rust test
+# 4) Launch rooted at mdexplore-python/ and open UML.md, which is full of PlantUML diagrams
+./mdexplore-python/mdexplore.sh --mermaid-backend rust mdexplore-python
 ```
 
 ```bash
@@ -1329,8 +1340,8 @@ MDEXPLORE_MERMAID_RS_BIN=/home/npepin/.cargo/bin/mmdr \
 
 ```bash
 # 6) Fast quality gates after code edits
-bash -n mdexplore.sh
-python3 -m py_compile mdexplore.py
+bash -n mdexplore-python/mdexplore.sh
+python3 -m py_compile mdexplore-python/mdexplore.py
 ```
 
 #### Standard Verification Sequence

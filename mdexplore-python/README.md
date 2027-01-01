@@ -697,7 +697,8 @@ The current suites in [tests/test_preview_regressions.py](tests/test_preview_reg
 and [tests/test_window_layout.py](tests/test_window_layout.py)  
 cover:
 
-- saved view-tab round trips on the `test/testdoc.md` fixture,
+- saved view-tab round trips on the `test/testdoc.md` fixture, which is not in the
+repository,
 - left-gutter named-view markers restoring the same saved positions as tabs,
 - left-gutter persistent highlight markers navigating to visible highlights,
 - right-gutter search markers navigating to visible search hits,
@@ -1117,9 +1118,8 @@ run. Saved cards show their initial values, not live controls. Source Markdown
 is never rewritten. Old exports that omitted citation metadata cannot recover
 those source links from internal citation IDs alone.
 
-For new captures, use the rebuilt private exporter at
-`chatgpt-exporter/dist/chatgpt.user.js` (import it into Tampermonkey and reload the
-conversation). Its Markdown path preserves rendered SVG styling and math;
+For new captures, use the changed exporter in `assets/Tampermonkey/` at the root of
+the repository (import it into Tampermonkey and reload the conversation). Its Markdown path preserves rendered SVG styling and math;
 complex graphical widgets can be embedded as 3× PNG data images. Text tables
 are never captured as screenshots. The rendered capture applies to visible
 messages in the open conversation; offscreen/unloaded messages and bulk exports

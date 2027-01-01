@@ -1,6 +1,10 @@
 # mdexplore User Guide
 
 This guide explains `mdexplore` through practical workflows instead of just listing features.
+It describes the Python program in this folder. Most of it also holds for
+[docexplore](../README.md), the Rust program at the root of the repository that shows
+Markdown and PDF files in one window; [PARITY.md](../mdexplore-rust/PARITY.md) lists the
+differences.
 
 If you want installation or developer-level internals, use `README.md` and `DEVELOPERS-AGENTS.md`.
 
